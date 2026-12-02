@@ -378,6 +378,16 @@ impl ReportSchedule {
             return None;
         }
         let off_for = match answer {
+            // It heard the stop announced: a restart killed before it wrote its marker.
+            Some(view)
+                if view
+                    .last_outage
+                    .as_ref()
+                    .is_some_and(|outage| outage.cause == "planned") =>
+            {
+                self.notice_settled = true;
+                return None;
+            }
             Some(view) => view
                 .last_outage
                 .as_ref()
@@ -599,10 +609,18 @@ mod tests {
 
         let mut disagrees = ReportSchedule::new(lost, start);
         assert_eq!(
-            disagrees.power_notice(true, Some(&view("planned", 1, 2)), start),
+            disagrees.power_notice(true, Some(&view("unknown", 1, 2)), start),
             Some(PowerNotice::Announce { off_for: None }),
             "the coordinator's duration is used only for the outage it calls a power loss"
         );
+
+        let mut announced = ReportSchedule::new(lost, start);
+        assert_eq!(
+            announced.power_notice(true, Some(&view("planned", 1, 2)), start),
+            None,
+            "a stop the coordinator heard announced is a restart, not a power cut"
+        );
+        assert_eq!(announced.power_notice(true, None, start + NOTICE_WAIT), None);
 
         let mut clean = ReportSchedule::new(PreviousRun::from_marker(None, Some(BOOT_B)), start);
         assert_eq!(clean.power_notice(false, None, start + NOTICE_WAIT), None);
