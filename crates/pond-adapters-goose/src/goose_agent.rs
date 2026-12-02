@@ -2629,11 +2629,12 @@ impl GooseAdapter {
             return;
         }
         let (source, unheard) = strip_history_audio(source);
+        let (source, nudges) = strip_dangling_goal_nudge(source);
 
         let (_, window) = self.window_and_provider().await;
         // Tool-part messages are never rewritten: providers reject re-keyed tool responses.
         let (had, keep, dropped) = plan_image_cap(&source, window.tokens);
-        if dropped == 0 && redacted == 0 && unheard == 0 {
+        if dropped == 0 && redacted == 0 && unheard == 0 && nudges == 0 {
             return;
         }
 
@@ -5912,6 +5913,24 @@ fn attach_audio(
 
 /// A recording stored whole in `source`, as builds before `held_recordings` stored them, becomes
 /// a note: nothing holds it in memory, and it should not stay on disk.
+/// A completeness check skipped after goose queued its nudge leaves that nudge last in history,
+/// unanswered; the next turn's model would read it as an instruction ahead of the new message.
+fn strip_dangling_goal_nudge(mut source: Vec<Message>) -> (Vec<Message>, usize) {
+    let nudge = goose::agents::goal_nudge("");
+    let opening = nudge.split("\n\n").next().unwrap_or_default();
+    let dangling = source.last().is_some_and(|m| {
+        m.role == rmcp::model::Role::User
+            && !m.is_user_visible()
+            && m.as_concat_text().starts_with(opening)
+    });
+    if dangling {
+        source.pop();
+        (source, 1)
+    } else {
+        (source, 0)
+    }
+}
+
 fn strip_history_audio(source: Vec<Message>) -> (Vec<Message>, usize) {
     use crate::held_recordings::HELD_RECORDING_MIME;
     use goose::conversation::message::MessageContent as C;
@@ -7687,6 +7706,20 @@ mod tests {
             Some(answer),
             "the nudge no longer matches after a round trip through goose's session store",
         );
+    }
+
+    #[test]
+    fn a_skipped_checks_nudge_is_dropped_before_the_next_turn() {
+        let nudge = hidden(Message::user().with_text(goose::agents::goal_nudge(BRIEF)));
+        let answered = Message::assistant().with_text("It is sunny.");
+        let (kept, dropped) =
+            strip_dangling_goal_nudge(vec![Message::user().with_text(BRIEF), answered.clone(), nudge.clone()]);
+        assert_eq!(dropped, 1);
+        assert_eq!(kept.last().map(Message::as_concat_text), Some(answered.as_concat_text()));
+
+        let checked = vec![nudge, hidden(Message::assistant().with_text("Done."))];
+        let (kept, dropped) = strip_dangling_goal_nudge(checked.clone());
+        assert_eq!((kept.len(), dropped), (checked.len(), 0));
     }
 
     /// Same question two days running: yesterday's hidden reply must not answer today's turn.
