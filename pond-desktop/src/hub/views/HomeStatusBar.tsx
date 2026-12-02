@@ -69,9 +69,14 @@ export function HomeStatusBar({
         {/* Closing the sheet keeps the mode -- the frames' arrows still reorder -- so the list
             needs a way back that is not leaving the mode and entering it again. */}
         {arranging && onShowArrangeList && (
-          <button type="button" className="hbar__arrange" onClick={onShowArrangeList}>
+          <button
+            type="button"
+            className="hbar__arrange hbar__arrange--list"
+            onClick={onShowArrangeList}
+            aria-label="Show arrange list"
+          >
             <HubIco d={HP_PATHS.list} size={16} color="var(--color-text)" sw={2} />
-            Show arrange list
+            <span className="hbar__arrange-label">Show arrange list</span>
           </button>
         )}
 
