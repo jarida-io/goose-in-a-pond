@@ -32,6 +32,8 @@ struct Settling {
     cuts: InternetCuts,
     /// An internet cut the coordinator timed that has not been handed to the caller yet.
     untold_cut: Option<Duration>,
+    /// A report is on its way; the lock is not held while it is, so `going_down` is never kept waiting.
+    in_flight: bool,
 }
 
 impl PondStatusReports {
@@ -51,6 +53,7 @@ impl PondStatusReports {
                 booted_answer: None,
                 cuts: InternetCuts::default(),
                 untold_cut: None,
+                in_flight: false,
             }),
         }
     }
@@ -58,24 +61,39 @@ impl PondStatusReports {
     /// Sends the report due at `now`, if one is, and returns the power-loss notice once it is
     /// ready to announce.
     pub async fn tick(&self, reading: &HostReading, now: Instant) -> Option<PowerNotice> {
+        let pending = {
+            let mut settling = self.schedule.lock().await;
+            match settling.schedule.due(reading.reporting, now) {
+                Some(due) if !settling.in_flight => {
+                    let kind = match due {
+                        Due::Booted => ReportKind::Booted,
+                        Due::Heartbeat => ReportKind::Heartbeat,
+                    };
+                    let failed_before = settling.schedule.failed_attempts();
+                    let sequence = settling.schedule.next_sequence();
+                    let sent = report(
+                        kind,
+                        reading,
+                        &self.run,
+                        sequence,
+                        failed_before,
+                        settling.schedule.previous(),
+                        None,
+                    );
+                    settling.in_flight = true;
+                    Some((due, kind, failed_before, sent))
+                }
+                _ => None,
+            }
+        };
+        let outcome = match &pending {
+            Some((.., sent)) => Some(self.reporter.report(sent).await),
+            None => None,
+        };
         let mut settling = self.schedule.lock().await;
-        if let Some(due) = settling.schedule.due(reading.reporting, now) {
-            let kind = match due {
-                Due::Booted => ReportKind::Booted,
-                Due::Heartbeat => ReportKind::Heartbeat,
-            };
-            let failed_before = settling.schedule.failed_attempts();
-            let sequence = settling.schedule.next_sequence();
-            let sent = report(
-                kind,
-                reading,
-                &self.run,
-                sequence,
-                failed_before,
-                settling.schedule.previous(),
-                None,
-            );
-            match self.reporter.report(&sent).await {
+        if let (Some((due, kind, failed_before, _)), Some(outcome)) = (pending, outcome) {
+            settling.in_flight = false;
+            match outcome {
                 Ok(answer) => {
                     settling.schedule.delivered(due, now);
                     if failed_before > 0 || due == Due::Booted {
@@ -336,5 +354,50 @@ mod tests {
                 .going_down(StopReason::Shutdown, &reading(false))
                 .await
         );
+    }
+
+    /// A coordinator that holds every report but `going_down` until released.
+    struct Stalling(tokio::sync::Notify);
+
+    #[async_trait::async_trait]
+    impl PondStatusReporter for Stalling {
+        async fn report(
+            &self,
+            report: &crate::network::domain::pond_status::StatusReport,
+        ) -> anyhow::Result<CoordinatorView> {
+            if report.kind != ReportKind::GoingDown {
+                self.0.notified().await;
+            }
+            Ok(CoordinatorView {
+                state: "online".into(),
+                last_outage: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn going_down_is_not_kept_waiting_by_a_report_in_flight() {
+        let start = Instant::now();
+        let stalling = Arc::new(Stalling(tokio::sync::Notify::new()));
+        let reports = Arc::new(PondStatusReports::new(
+            stalling.clone(),
+            "run-0123456789abcdef".into(),
+            PreviousRun::from_marker(None, Some(BOOT_B)),
+            start,
+        ));
+        let ticking = tokio::spawn({
+            let reports = reports.clone();
+            async move { reports.tick(&reading(true), start).await }
+        });
+        tokio::task::yield_now().await;
+        let told = tokio::time::timeout(
+            Duration::from_secs(5),
+            reports.going_down(StopReason::Restart, &reading(true)),
+        )
+        .await
+        .expect("going_down waited on the heartbeat");
+        assert!(told);
+        stalling.0.notify_one();
+        ticking.await.unwrap();
     }
 }
