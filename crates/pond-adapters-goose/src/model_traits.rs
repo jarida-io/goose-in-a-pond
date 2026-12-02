@@ -9,7 +9,11 @@ use pond_core::models::domain::model_probe::{probe_cached, ModelProbe};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
+
+/// A profile read loads the LiteRT library and walks the file, synchronously and on async
+/// paths that run every turn, so a failure is not retried on each.
+const PROFILE_RETRY: Duration = Duration::from_secs(60);
 
 /// Providers whose "model" is a GGUF on this machine.
 fn is_local_gguf(provider: &str) -> bool {
@@ -118,7 +122,7 @@ pub fn vision_declared(provider: &str, model_name: &str, data_dir: Option<&Path>
 }
 
 /// goose's account of a LiteRT-LM model, kept per file version: the file and library answer
-/// once, and a model the backend cannot describe yet is asked again next time.
+/// once, and a model the backend cannot describe yet is asked again after [`PROFILE_RETRY`].
 fn litert_profile(
     provider: &str,
     model_name: &str,
@@ -129,6 +133,7 @@ fn litert_profile(
     }
     type Key = (String, Option<SystemTime>);
     static PROFILES: OnceLock<Mutex<HashMap<Key, Arc<ModelProfile>>>> = OnceLock::new();
+    static FAILED: OnceLock<Mutex<HashMap<Key, Instant>>> = OnceLock::new();
     let modified = data_dir
         .and_then(|dd| std::fs::metadata(litert::model_path(dd, model_name)).ok())
         .and_then(|metadata| metadata.modified().ok());
@@ -136,6 +141,15 @@ fn litert_profile(
     let profiles = PROFILES.get_or_init(Default::default);
     if let Some(profile) = profiles.lock().ok()?.get(&key) {
         return Some(Arc::clone(profile));
+    }
+    let failed = FAILED.get_or_init(Default::default);
+    if failed
+        .lock()
+        .ok()?
+        .get(&key)
+        .is_some_and(|at| at.elapsed() < PROFILE_RETRY)
+    {
+        return None;
     }
     match goose::providers::local_inference::model_profile(model_name) {
         Ok(profile) => {
@@ -145,10 +159,12 @@ fn litert_profile(
                 "read this model's profile from its backend"
             );
             let profile = Arc::new(profile);
+            failed.lock().ok()?.remove(&key);
             profiles.lock().ok()?.insert(key, Arc::clone(&profile));
             Some(profile)
         }
         Err(error) => {
+            failed.lock().ok()?.insert(key, Instant::now());
             tracing::debug!(
                 model = model_name,
                 %error,
@@ -163,8 +179,11 @@ fn litert_profile(
 /// reasoning block regardless, which the prompt and filter must handle.
 #[must_use]
 pub fn model_reasons(provider: &str, model_name: &str, data_dir: Option<&Path>) -> bool {
-    if let Some(profile) = litert_profile(provider, model_name, data_dir) {
-        return profile.model.reasoning.unwrap_or(false);
+    // A profile that does not say falls through to the name, as a GGUF without a probe does.
+    if let Some(reasoning) =
+        litert_profile(provider, model_name, data_dir).and_then(|p| p.model.reasoning)
+    {
+        return reasoning;
     }
     match probe_for_model(provider, model_name, data_dir) {
         Some(probe) => probe.thinking_is_selectable() || probe.thinking_marker().is_some(),
