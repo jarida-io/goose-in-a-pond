@@ -18,8 +18,11 @@ const MAX_PROMISE_CHARS: usize = 600;
 const PROMISE_PHRASES: &[&str] = &[
     "i'm searching",
     "i am searching",
-    "i'm looking",
-    "i am looking",
+    "i'm looking up",
+    "i am looking up",
+    "i'm looking into",
+    "i am looking into",
+    "i'm looking that up",
     "i'm checking",
     "i am checking",
     "let me search",
@@ -40,14 +43,20 @@ const PROMISE_PHRASES: &[&str] = &[
     "just a moment",
 ];
 
-/// Whether `reply` is a short promise to act that a tool call should have followed.
+/// Whether `reply` is a short promise to act that a tool call should have followed. Only its
+/// last sentence counts: a promise is what a reply ends on, and a phrase earlier is a pleasantry.
 pub fn promises_unrun_action(reply: &str) -> bool {
     let reply = reply.trim();
     if reply.is_empty() || reply.chars().count() > MAX_PROMISE_CHARS {
         return false;
     }
     let plain = reply.to_lowercase().replace(['\u{2019}', '\u{2018}'], "'");
-    PROMISE_PHRASES.iter().any(|phrase| plain.contains(phrase))
+    let last = plain
+        .trim_end_matches(['.', '!', '?', '\u{2026}', ' ', '\n'])
+        .rsplit(['.', '!', '?', '\n'])
+        .next()
+        .unwrap_or_default();
+    PROMISE_PHRASES.iter().any(|phrase| last.contains(phrase))
 }
 
 #[cfg(test)]
@@ -73,6 +82,17 @@ mod tests {
         ));
         assert!(!promises_unrun_action(""));
         assert!(!promises_unrun_action("Your kitchen light is off."));
+    }
+
+    #[test]
+    fn a_phrase_before_the_last_sentence_is_not_a_promise() {
+        assert!(!promises_unrun_action(
+            "Good night! I'm looking forward to tomorrow."
+        ));
+        assert!(!promises_unrun_action(
+            "Let me check that for you. It is 24 degrees and sunny in Ndenderu."
+        ));
+        assert!(promises_unrun_action("Sure. One moment..."));
     }
 
     #[test]

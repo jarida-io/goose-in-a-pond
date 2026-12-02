@@ -4134,6 +4134,8 @@ impl GooseAdapter {
                 // Set when an attempt promised to act and ran no tool; at most once a turn.
                 let mut promised_without_call = false;
                 let mut promise_retried = false;
+                // The retry's reply follows the promise on screen and in speech, as its own paragraph.
+                let mut separate_retry = false;
                 // Why the final reply was asked for: `REASONED_WITHOUT_REPLY` or a `TurnStop`.
                 let mut final_reply_reason = REASONED_WITHOUT_REPLY;
                 'attempts: loop {
@@ -4578,6 +4580,9 @@ impl GooseAdapter {
                                     emitted_text = true;
                                     total_output_chars += raw_text.len();
                                     attempt_reply.push_str(&raw_text);
+                                    if std::mem::take(&mut separate_retry) {
+                                        yield Ok(AgentStreamEvent::Text { content: "\n\n".to_string() });
+                                    }
                                     yield Ok(AgentStreamEvent::Text { content: raw_text });
                                 }
                             }
@@ -4723,6 +4728,9 @@ impl GooseAdapter {
                         emitted_text = true;
                         total_output_chars += tail.len();
                         attempt_reply.push_str(&tail);
+                        if std::mem::take(&mut separate_retry) {
+                            yield Ok(AgentStreamEvent::Text { content: "\n\n".to_string() });
+                        }
                         yield Ok(AgentStreamEvent::Text { content: tail });
                     }
                     if reply_filter.scaffold_blocks() > 0 {
@@ -4913,12 +4921,15 @@ impl GooseAdapter {
                         && !promise_retried
                         && tool_results_gathered == 0
                         && attempt < MAX_EMPTY_TURN_REENGAGEMENTS
+                        && !crate::giap_registration::registered_extensions().is_empty()
+                        && !pond_core::mcp::domain::tool_group::no_tools_env_set()
                         && pond_core::models::services::promised_action::promises_unrun_action(
                             &attempt_reply,
                         )
                     {
                         promise_retried = true;
                         promised_without_call = true;
+                        separate_retry = true;
                         attempt += 1;
                         tracing::info!(
                             target: "giap::trace",
