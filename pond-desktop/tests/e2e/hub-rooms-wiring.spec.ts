@@ -38,6 +38,7 @@ async function setupBaseRoutes(page: Page) {
   await page.route("**/api/v1/settings", (r) =>
     r.fulfill({ json: { assistant_name: "Pond", user_name: "Jerry", chat_provider: "llamafile", chat_model: "llama3.2", agent_memory_inject: false, prompt_style: "balanced", llm_temperature: 0.7, llm_max_tokens: 1024 } }),
   );
+  await page.route("**/api/v1/rooms", (r) => r.fulfill({ json: MOCK_ROOMS }));
   await page.route("**/api/v1/schedules", (r) => r.fulfill({ json: [] }));
   await page.route("**/api/v1/sessions", (r) => r.fulfill({ json: { sessions: [] } }));
   await page.route("**/api/v1/sessions/*/messages", (r) => r.fulfill({ json: { messages: [] } }));
