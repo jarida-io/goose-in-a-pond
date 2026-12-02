@@ -847,11 +847,16 @@ pub async fn request_cards(
 /// refresh that is only queued does not read as stuck. Another member's jobs count, as they share the
 /// lane; only the number is told, never what they are.
 pub fn jobs_ahead(open: &[EngineJob], waiting: &EngineJob) -> usize {
+    // The order `engine::queue::run_order` takes them in: by class, a deadline nearest first.
+    let place = |job: &EngineJob| {
+        let due = (job.class == JobClass::Deadline).then_some(job.due_at).flatten();
+        (job.class, due.is_none(), due, job.created_at, job.id.clone())
+    };
     open.iter()
         .filter(|job| job.id != waiting.id)
         .filter(|job| match job.state {
             JobState::Running => true,
-            JobState::Queued => (job.created_at, &job.id) < (waiting.created_at, &waiting.id),
+            JobState::Queued => place(job) < place(waiting),
             _ => false,
         })
         .count()
@@ -888,6 +893,19 @@ mod tests {
             "the running job and the one queued first"
         );
         assert_eq!(jobs_ahead(&[set.clone()], &set), 0);
+    }
+
+    #[test]
+    fn a_set_asked_for_waits_only_behind_what_runs_before_it() {
+        let at = |minutes: i64| now() + Duration::minutes(minutes);
+        let upkeep = EngineJob::new(JobKind::Deliverable, JobClass::Upkeep, None, "x", at(0));
+        let set = EngineJob::new(JobKind::Cards, JobClass::Asked, Some("jerry"), "x", at(5));
+        assert_eq!(
+            jobs_ahead(&[upkeep.clone(), set.clone()], &set),
+            0,
+            "an asked-for set runs before upkeep queued earlier"
+        );
+        assert_eq!(jobs_ahead(&[upkeep.clone(), set.clone()], &upkeep), 1);
     }
 
     fn now() -> DateTime<Utc> {
