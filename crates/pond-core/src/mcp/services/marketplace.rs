@@ -53,20 +53,34 @@ pub fn anchor_asset_args(args: &mut [String], root: impl AsRef<Path>) -> bool {
     changed
 }
 
-/// Absolute form of an `extensions/…` arg; flags, npm packages and absolute paths get `None`.
+/// Absolute form of an `extensions/…` arg; flags, npm packages and absolute paths get `None`,
+/// except an absolute path into another `extensions/` whose file the root also holds.
 fn anchor_asset_arg(arg: &str, root: &Path) -> Option<String> {
     if arg.starts_with('-') {
         return None;
     }
     let path = PathBuf::from(arg);
     if path.is_absolute() {
-        return None;
+        return moved_into(&path, root);
     }
     let first = path.components().next()?;
     if first.as_os_str() != "extensions" {
         return None;
     }
     Some(root.join(path).to_string_lossy().into_owned())
+}
+
+/// Rows saved before the asset root existed name the checkout; deleting it must not break them.
+fn moved_into(path: &Path, root: &Path) -> Option<String> {
+    let parts: Vec<_> = path.components().collect();
+    parts
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.as_os_str() == "extensions")
+        .map(|(i, _)| parts[i..].iter().collect::<PathBuf>())
+        .map(|rest| root.join(rest))
+        .find(|moved| moved != path && moved.is_file())
+        .map(|moved| moved.to_string_lossy().into_owned())
 }
 
 impl Default for BundledMarketplace {
@@ -200,6 +214,26 @@ mod tests {
             "music args should be anchored at the asset root, got {:?}",
             music.args
         );
+    }
+
+    #[test]
+    fn a_saved_checkout_path_moves_to_the_installed_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let server = root.path().join("extensions/music/src/server.ts");
+        std::fs::create_dir_all(server.parent().unwrap()).unwrap();
+        std::fs::write(&server, "").unwrap();
+        let mut args = vec![
+            "-y".to_string(),
+            "/home/nano/goose-in-a-pond/extensions/music/src/server.ts".to_string(),
+            "/home/nano/extensions/mine/server.py".to_string(),
+        ];
+        assert!(anchor_asset_args(&mut args, root.path()));
+        assert_eq!(args[1], server.to_string_lossy());
+        assert_eq!(
+            args[2], "/home/nano/extensions/mine/server.py",
+            "a path the root does not hold is the household's own"
+        );
+        assert!(!anchor_asset_args(&mut args, root.path()), "settled once moved");
     }
 
     #[tokio::test]
