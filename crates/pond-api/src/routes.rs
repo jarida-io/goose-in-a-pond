@@ -9139,8 +9139,30 @@ async fn delete_model(
     // fastembed's own cache entry is the model's only copy; left behind, the row would read as
     // on the device again on the next list.
     if is_fastembed(&m) {
-        let cached = fastembed_cache_root(&state)
-            .and_then(|root| pond_infra::fastembed_embedding::cached_repo_dir(&m.name, &root));
+        let root = fastembed_cache_root(&state);
+        let repo_of = |name: &str| {
+            root.as_deref()
+                .and_then(|root| pond_infra::fastembed_embedding::cached_repo_dir(name, root))
+        };
+        let cached = repo_of(&m.name);
+        // The memory embedder comes from settings with no assignment row, so the job check misses it.
+        let embedder = state.settings_repo.get().await.ok().map(|s| {
+            pond_core::models::domain::embedding_models::EmbedderChoice::resolve(&s)
+                .model()
+                .filter(|e| e.gguf().is_none())
+                .and_then(|e| repo_of(e.name))
+        });
+        if cached.is_some() && embedder.as_ref().is_none_or(|live| *live == cached) {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": format!(
+                        "{} is doing a job right now (memory). Give that job to another model first.",
+                        crate::model_views::title_of(&m)
+                    )
+                })),
+            ));
+        }
         if let Some(dir) = cached {
             if tokio::fs::metadata(&dir).await.is_ok() {
                 tokio::fs::remove_dir_all(&dir).await.map_err(|e| {

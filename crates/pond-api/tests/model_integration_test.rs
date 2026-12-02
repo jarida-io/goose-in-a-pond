@@ -507,6 +507,33 @@ async fn deleting_a_built_in_memory_model_removes_its_cached_weights() {
     );
 }
 
+/// The default memory embedder holds no assignment row, so its weights are guarded by name.
+#[tokio::test]
+async fn the_memory_embedder_in_use_keeps_its_cached_weights() {
+    use pond_core::models::domain::embedding_models::find;
+    let (app, repo, tmp) = make_app().await;
+    repo.upsert(&find("all-MiniLM-L6-v2").unwrap().record())
+        .await
+        .unwrap();
+    let cached = cache_fastembed(
+        tmp.path(),
+        "models--Qdrant--all-MiniLM-L6-v2-onnx",
+        "model.onnx",
+    );
+
+    let resp = app
+        .clone()
+        .oneshot(auth_req(
+            "DELETE",
+            "/api/v1/models/embedding/all-MiniLM-L6-v2",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert!(cached.exists(), "the live embedder's weights were deleted");
+}
+
 // ── POST /api/v1/models/{category}/{name}/activate ────────────────────────────
 
 #[tokio::test]
