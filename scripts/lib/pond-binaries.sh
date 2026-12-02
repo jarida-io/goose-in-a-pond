@@ -22,9 +22,11 @@
 #
 # Sourced by giap.sh, scripts/install-pond-binaries.sh and the tests; it defines functions only.
 
+pond_default_root() { printf '%s\n' "$HOME/.local/lib/goose-in-a-pond"; }
+
 # Where the binaries go. GIAP_BIN_DIR overrides it, for a layout of your own.
 pond_bin_dir() {
-  printf '%s\n' "${GIAP_BIN_DIR:-$HOME/.local/lib/goose-in-a-pond/bin}"
+  printf '%s\n' "${GIAP_BIN_DIR:-$(pond_default_root)/bin}"
 }
 
 # pond_binaries_install <build dir> <install dir>: pond-server, and pondnet when the build made it.
@@ -58,16 +60,24 @@ pond_binaries_install() {
 
 # The checkout folders the pond reads at run time, copied by pond_assets_install.
 POND_ASSET_DIRS="extensions matter-server"
+# Left in each installed copy: GIAP_BIN_DIR can put the root anywhere, $HOME included, and only a
+# folder this installed may be replaced.
+POND_ASSET_MARK=.giap-installed
 
 # pond_assets_install <checkout> <install root>: copies each of POND_ASSET_DIRS into the root, without
 # node_modules or .git (the controller runs npm ci in its own copy under the data directory). Each is
 # copied beside its destination and renamed into place, so a failed copy leaves the installed one.
-# Returns 1 when the checkout lacks one of them or a copy fails.
+# Returns 1 when the checkout lacks one of them, the root holds one this did not install, or a copy
+# fails.
 pond_assets_install() {
   local from="$1" root="$2" name
   for name in $POND_ASSET_DIRS; do
     if [ ! -d "$from/$name" ]; then
       printf 'no %s in %s, so the installed copy was not updated\n' "$name" "$from" >&2
+      return 1
+    fi
+    if [ -e "$root/$name" ] && [ ! -e "$root/$name/$POND_ASSET_MARK" ] && [ "$root" != "$(pond_default_root)" ]; then
+      printf '%s was not installed by GIAP, so nothing was replaced; set GIAP_BIN_DIR to a directory of its own\n' "$root/$name" >&2
       return 1
     fi
   done
@@ -80,6 +90,7 @@ pond_assets_install() {
       printf 'could not copy %s into %s\n' "$from/$name" "$root" >&2
       return 1
     fi
+    : > "$root/.$name.new/$POND_ASSET_MARK" || return 1
     chmod -R go-w "$root/.$name.new" || return 1
     [ -d "$root/$name" ] && { mv -f "$root/$name" "$root/.$name.old" || return 1; }
     mv -f "$root/.$name.new" "$root/$name" || return 1
@@ -93,7 +104,7 @@ pond_assets_install() {
 # otherwise the unit as it was is kept as <unit>.pre-assets. Prints "changed" when it wrote the unit.
 pond_unit_set_asset_root() {
   local unit="$1" root="$2" line
-  line="Environment=GIAP_ASSET_ROOT=$root"
+  line="Environment=\"GIAP_ASSET_ROOT=$root\""
   grep -qxF "$line" "$unit" && return 0
   grep -q '^\[Service\]' "$unit" || { printf 'no [Service] section in %s\n' "$unit" >&2; return 1; }
   cp -p "$unit" "$unit.pre-assets" || return 1

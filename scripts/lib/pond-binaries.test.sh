@@ -168,10 +168,24 @@ test_a_checkout_missing_a_folder_changes_nothing() {
   eq "$(cat "$R/matter-server/package.json")" v1
 }
 
+test_a_folder_it_did_not_install_is_left_alone() {
+  fresh; checkout v1
+  mkdir -p "$R/extensions"; printf 'mine\n' > "$R/extensions/notes.txt"
+  if pond_assets_install "$C" "$R" 2>/dev/null; then echo "should refuse"; return 1; fi
+  eq "$(cat "$R/extensions/notes.txt")" mine || return 1
+  [ ! -e "$R/matter-server" ] || { echo "matter-server installed beside a refusal"; return 1; }
+}
+
+test_a_path_with_spaces_stays_one_environment_value() {
+  fresh; unit "/opt/bin/pond-server serve"
+  pond_unit_set_asset_root "$W/unit/u.service" "/opt/my pond" >/dev/null || return 1
+  grep -qxF 'Environment="GIAP_ASSET_ROOT=/opt/my pond"' "$W/unit/u.service"
+}
+
 test_asset_root_is_added_under_service() {
   fresh; unit "/opt/bin/pond-server serve"
   eq "$(pond_unit_set_asset_root "$W/unit/u.service" /opt)" changed || return 1
-  eq "$(sed -n '/^\[Service\]/{n;p;}' "$W/unit/u.service")" "Environment=GIAP_ASSET_ROOT=/opt" || return 1
+  eq "$(sed -n '/^\[Service\]/{n;p;}' "$W/unit/u.service")" 'Environment="GIAP_ASSET_ROOT=/opt"' || return 1
   [ -f "$W/unit/u.service.pre-assets" ]
 }
 
@@ -180,7 +194,7 @@ test_asset_root_replaces_one_naming_a_checkout() {
   printf 'Environment="GIAP_ASSET_ROOT=/home/x/giap"\n' >> "$W/unit/u.service"
   pond_unit_set_asset_root "$W/unit/u.service" /opt >/dev/null || return 1
   eq "$(grep -c GIAP_ASSET_ROOT "$W/unit/u.service")" 1 || return 1
-  grep -qxF "Environment=GIAP_ASSET_ROOT=/opt" "$W/unit/u.service"
+  grep -qxF 'Environment="GIAP_ASSET_ROOT=/opt"' "$W/unit/u.service"
 }
 
 test_asset_root_is_a_no_op_once_set() {
