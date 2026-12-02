@@ -27,7 +27,6 @@ vi.mock("../api/PondApiClient", () => ({
       finished_unix_ms: null, elapsed_ms: 0,
     }),
     updateSettings: vi.fn().mockResolvedValue({}),
-    listIdeaCards: vi.fn().mockResolvedValue({ cards: [] }),
     getModelCapabilities: vi.fn().mockResolvedValue({
       thinking: false,
       vision: true,
@@ -390,7 +389,6 @@ describe("Chat history — persisted reasoning (PAI-5 P6)", () => {
           model: "", state: { kind: "ready", bytes: null }, size_bytes: null, message: null,
         } satisfies VisionStatus),
         getSessionAttachment: vi.fn(),
-        listIdeaCards: vi.fn().mockResolvedValue({ cards: [] }),
       },
     }));
     vi.doMock("../state/useAppContext", () => ({
