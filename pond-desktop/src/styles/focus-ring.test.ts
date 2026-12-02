@@ -80,7 +80,8 @@ describe("the focus ring", () => {
     const rule = css.match(/input:focus,\s*textarea:focus,\s*select:focus\s*\{([^}]*)\}/);
 
     expect(rule, "text fields have no :focus rule at all").not.toBeNull();
-    expect(rule?.[1]).toContain("border-color: var(--color-accent)");
+    // The ring token, not the raw accent: Coral as a line is 2.53:1, under the 3:1 focus needs.
+    expect(rule?.[1]).toContain("border-color: var(--focus-ring)");
     // A halo here also lands on the borderless field inside a wrapper that draws
     // its own focus border (Ink's `.ink-input__box`), ringing it twice.
     expect(rule?.[1]).not.toContain("box-shadow");
