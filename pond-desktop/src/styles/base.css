@@ -215,7 +215,7 @@ input:focus,
 textarea:focus,
 select:focus {
   outline: none;
-  border-color: var(--color-accent);
+  border-color: var(--focus-ring);
 }
 
 /* Global focus-visible safety net (a11y pass): several component stylesheets
