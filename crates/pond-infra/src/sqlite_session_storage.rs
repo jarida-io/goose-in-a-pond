@@ -3356,6 +3356,36 @@ mod tests {
             .await
             .unwrap();
         }
+        sqlx::query(
+            "INSERT INTO message_attachments \
+                 (id, message_id, session_id, ordinal, mime_type, byte_size, file_path) \
+             VALUES ('photo', 'brief', 'goose-household', 0, 'image/jpeg', 3, '/m/photo.jpg')",
+        )
+        .execute(&s.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO session_thinking (id, message_id, session_id, block_index, content) \
+             VALUES ('why', 'news', 'goose-household', 0, 'the reasoning')",
+        )
+        .execute(&s.pool)
+        .await
+        .unwrap();
+    }
+
+    /// Attachments and reasoning rows a thread holds, which deleting a session cascades to.
+    async fn riders(s: &SqliteSessionStorage, session_id: &str) -> (i64, i64) {
+        let count = |table: &'static str| {
+            let sql = format!("SELECT COUNT(*) FROM {table} WHERE session_id = ?");
+            async move {
+                sqlx::query_scalar::<_, i64>(&sql)
+                    .bind(session_id)
+                    .fetch_one(&s.pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        (count("message_attachments").await, count("session_thinking").await)
     }
 
     async fn contents(s: &SqliteSessionStorage, session_id: &str) -> Vec<String> {
@@ -3405,6 +3435,17 @@ mod tests {
         assert_eq!(his.profile_id.as_deref(), Some("baraka"));
         assert_eq!(his.title.as_deref(), Some("Goose"));
         assert!(s.get_session("goose-visitor").await.is_err());
+        assert_eq!(riders(&s, "goose-amina").await, (1, 1));
+        assert_eq!(riders(&s, "goose-baraka").await, (1, 1));
+        let reasoning_follows_its_copy: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM session_thinking t \
+               JOIN session_messages m ON m.id = t.message_id AND m.session_id = t.session_id \
+              WHERE m.content = 'the news'",
+        )
+        .fetch_one(&s.pool)
+        .await
+        .unwrap();
+        assert_eq!(reasoning_follows_its_copy, 2);
     }
 
     #[tokio::test]
@@ -3419,6 +3460,7 @@ mod tests {
         assert!(s.get_session("goose-household").await.is_err());
         assert_eq!(contents(&s, "goose-amina").await, ["the brief", "the news"]);
         assert!(s.get_session("goose-baraka").await.is_err());
+        assert_eq!(riders(&s, "goose-amina").await, (1, 1));
     }
 
     #[tokio::test]
