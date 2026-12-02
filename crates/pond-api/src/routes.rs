@@ -7489,6 +7489,10 @@ async fn is_the_setup_wizard(
     // A failed read counts as set up, as in the middleware, so the owner gates stay shut.
     let onboarded = state.onboarding_repo.is_complete().await.unwrap_or(true);
     let device = proven_device(principal);
+    // A token whose device lookup failed also carries no device; only the tokenless host is the wizard.
+    if device.id().is_none() && !tokenless_host(principal.map(|p| &p.0)) {
+        return false;
+    }
     let (claimed, claimant) = match state.setup_claims.as_ref() {
         None => (false, None),
         Some(claims) => (
@@ -7497,6 +7501,11 @@ async fn is_the_setup_wizard(
         ),
     };
     wizard_caller(onboarded, claimed, device.id(), claimant.as_deref())
+}
+
+/// No token at all, or the dev bypass's loopback principal: how the device-less wizard arrives.
+fn tokenless_host(principal: Option<&pond_core::security::ports::policy::Principal>) -> bool {
+    principal.is_none_or(|p| p.kind == pond_core::security::ports::policy::PrincipalKind::Loopback)
 }
 
 /// [`is_the_setup_wizard`] once its reads are done; a failed claim read counts as claimed.
@@ -9342,13 +9351,16 @@ async fn activate_model(
     use pond_core::user_data::services::household_permission::{
         may_change_model, PermissionDecision,
     };
-    let caller_role = resolve_role_from_principal(&state, principal.as_ref()).await;
-    if let PermissionDecision::Denied {
-        reason,
-        grantable_by,
-    } = may_change_model(caller_role)
-    {
-        return Err(permission_denied(&state, reason, grantable_by).await);
+    // The phone's setup picks the model here, on a reset pond that may still hold an owner.
+    if !is_the_setup_wizard(&state, principal.as_ref()).await {
+        let caller_role = resolve_role_from_principal(&state, principal.as_ref()).await;
+        if let PermissionDecision::Denied {
+            reason,
+            grantable_by,
+        } = may_change_model(caller_role)
+        {
+            return Err(permission_denied(&state, reason, grantable_by).await);
+        }
     }
 
     let Some(model_repo) = state.model_repo.clone() else {
@@ -25256,7 +25268,19 @@ mod weather_tests {
 
 #[cfg(test)]
 mod setup_wizard_tests {
-    use super::wizard_caller;
+    use super::{tokenless_host, wizard_caller};
+    use pond_core::security::ports::policy::{Principal, PrincipalKind};
+
+    #[test]
+    fn a_token_whose_device_was_not_found_is_not_the_tokenless_host() {
+        assert!(tokenless_host(None));
+        assert!(tokenless_host(Some(&Principal::loopback())));
+        let unknown = Principal {
+            kind: PrincipalKind::Token("unknown".into()),
+            ..Principal::loopback()
+        };
+        assert!(!tokenless_host(Some(&unknown)));
+    }
 
     #[test]
     fn the_claimant_runs_the_wizard_and_no_other_phone_does() {
