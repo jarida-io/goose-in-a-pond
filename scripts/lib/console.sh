@@ -924,6 +924,8 @@ cs_key() {
     case "$rest" in '[5'|'[6') IFS= read -rsn1 -t 1 _ < /dev/tty ;; esac
     printf 'ESC%s' "$rest"; return
   fi
+  # Named, because the caller's $(cs_key) strips a trailing newline down to the timeout's nothing.
+  case "$k" in $'\n'|$'\r') printf 'ENTER'; return ;; esac
   printf '%s' "$k"
 }
 
@@ -959,7 +961,7 @@ cs_handle() {
     logs:g) CS_LV_BACK=1000000; CS_LV_CUR=1000000 ;;
     logs:G|logs:f) CS_LV_BACK=0; CS_LV_CUR=0 ;;
     logs:'') : ;;
-    logs:$'\n'|logs:$'\r') CS_LV_LINE="$(cs_lv_selected)"; [ -n "$CS_LV_LINE" ] && CS_VIEW=line ;;
+    logs:ENTER) CS_LV_LINE="$(cs_lv_selected)"; [ -n "$CS_LV_LINE" ] && CS_VIEW=line ;;
     logs:a) CS_LV_FILTER=all; cs_lv_reset ;;
     logs:w) CS_LV_FILTER=warn; cs_lv_reset ;;
     logs:t) CS_LV_FILTER=trace; cs_lv_reset ;;
