@@ -29,7 +29,14 @@ const SET_WORDS: Record<IdeaCardSetState, string> = {
   ready: "Ready",
 };
 
-export function setStateWords(state: IdeaCardSetState): string {
+/**
+ * The set's state in words. A queued set says what it waits behind: the engine runs one job at a
+ * time for the household, and a refresh behind three plans being researched read as stuck.
+ */
+export function setStateWords(state: IdeaCardSetState, ahead?: number): string {
+  if (state === "queued" && ahead !== undefined && ahead > 0) {
+    return ahead === 1 ? "Goose is finishing 1 thing first" : `Goose is finishing ${ahead} things first`;
+  }
   return SET_WORDS[state] ?? "Nothing yet";
 }
 
@@ -81,8 +88,11 @@ export function countWords(count: number): string {
   return count === 1 ? "1 card" : `${count} cards`;
 }
 
-export function savedWords(title: string): string {
-  return `Saved: ${title} stays until you are done with it.`;
+/** Home shows only new cards, so a card saved there says where it went. */
+export function savedWords(title: string, place: "home" | "mygoose"): string {
+  return place === "home"
+    ? `Saved: ${title} waits on My Goose until you are done with it.`
+    : `Saved: ${title} stays until you are done with it.`;
 }
 
 export function dismissedWords(title: string): string {

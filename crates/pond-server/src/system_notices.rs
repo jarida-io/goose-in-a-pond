@@ -7,6 +7,7 @@
 //! - parts of the Pond that did not start: [`announce_startup_problems`]
 //! - a low disk: [`spawn_disk_watch`]
 //! - remote access stopping, or needing a sign-in: [`spawn_remote_access_watch`]
+//! - the Pond's status to the remote-access coordinator, and a power cut: [`spawn_pond_status_reports`]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,6 +20,8 @@ use pond_core::mcp::ports::notification::{
 use pond_core::mcp::services::system_notices::{
     disk_is_low, OutageGate, OutageNotice, SystemNotices,
 };
+use pond_core::network::domain::pond_status::{HostReading, PowerNotice};
+use pond_core::network::services::pond_status_reports;
 use pond_core::shared::domain::long_task::LongTask;
 use pond_core::user_data::domain::proposal::Proposal;
 use pond_core::user_data::domain::schedule::{
@@ -110,10 +113,11 @@ async fn result_silence(
     notifies_itself(&task.kind).then_some(ResultSilence::RuleSpokeForItself)
 }
 
-/// Keeps a finished run's answer, or why it did not finish, in the Goose thread.
+/// Keeps a finished run's answer, or why it did not finish, in the Goose thread: a member's own
+/// reminder in theirs, a household routine's in every member's.
 async fn post_schedule_result(
     ev: &ScheduleResultEvent,
-) -> Option<pond_core::shared::services::goose_thread::Posted> {
+) -> Vec<pond_core::shared::services::goose_thread::Posted> {
     use pond_core::user_data::domain::message_note::{MessageNote, SourceKind};
     let text = match ev.status {
         RunStatus::Completed => ev.result.clone().unwrap_or_default(),
@@ -121,17 +125,24 @@ async fn post_schedule_result(
             "This did not finish: {}",
             ev.error.as_deref().unwrap_or("the run failed")
         ),
-        RunStatus::Running | RunStatus::Skipped => return None,
+        RunStatus::Running | RunStatus::Skipped => return Vec::new(),
     };
     if text.trim().is_empty() {
-        return None;
+        return Vec::new();
     }
     let note = MessageNote::from_source(
         SourceKind::Schedule,
         ev.schedule_label.clone(),
         Some(ev.schedule_id.clone()),
     );
-    pond_core::shared::services::goose_thread::post(None, &text, note).await
+    use pond_core::shared::services::goose_thread;
+    match ev.for_member.as_deref() {
+        Some(member) => goose_thread::post(member, &text, note)
+            .await
+            .into_iter()
+            .collect(),
+        None => goose_thread::post_to_household(&text, note).await,
+    }
 }
 
 /// Announce each finished schedule or rule run to the household's phones, unless the household
@@ -164,7 +175,9 @@ pub fn spawn_schedule_result_notices(
             let silence = result_silence(&ev, settings.as_ref(), scheduler.as_deref()).await;
             // The answer is kept in the thread whether or not a phone is told.
             if !matches!(silence, Some(ResultSilence::RuleSpokeForItself)) {
-                if let Some(posted) = post_schedule_result(&ev).await {
+                // One notice reaches every phone, so it opens the thread only when there is one
+                // thread; with one per member it keeps opening the run, which says the same.
+                if let [posted] = post_schedule_result(&ev).await.as_slice() {
                     notification.data = Some(OpenScreen::chat(Some(&posted.session_id)).data());
                 }
             }
@@ -551,6 +564,38 @@ where
             interval.tick().await;
             if let Some(event) = watch.observe(&read(), Instant::now()) {
                 notices.announce(event).await;
+            }
+        }
+    });
+}
+
+// The Pond's own status, told to the remote-access coordinator
+
+/// Send the Pond's status reports on their schedule (`network::services::pond_status_reports`),
+/// and announce a power cut once the coordinator has said how long the Pond was off, or once it is
+/// clear it will not, and an internet cut of two minutes or more once the coordinator has timed
+/// it. `read` runs every [`TICK`](pond_status_reports::TICK).
+pub fn spawn_pond_status_reports(
+    reports: Arc<pond_status_reports::PondStatusReports>,
+    read: Arc<dyn Fn() -> HostReading + Send + Sync>,
+    notices: Arc<SystemNotices>,
+) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(pond_status_reports::TICK);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            if let Some(PowerNotice::Announce { off_for }) =
+                reports.tick(&read(), Instant::now()).await
+            {
+                notices
+                    .announce(SystemEvent::PondLostPower { off_for })
+                    .await;
+            }
+            if let Some(off_for) = reports.take_internet_cut().await {
+                notices
+                    .announce(SystemEvent::PondLostInternet { off_for })
+                    .await;
             }
         }
     });

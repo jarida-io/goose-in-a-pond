@@ -47,6 +47,10 @@ vi.mock("../lib/place", async (importOriginal) => ({
   deviceZone: () => deviceZoneValue,
 }));
 
+import { openSettingsAt } from "./openCategory";
+
+vi.mock("../sections/RemoteProvider", () => ({ RemoteProvider: () => <p>remote access choice</p> }));
+
 vi.mock("../api/PondApiClient", () => ({
   api: {
     getSettings: vi.fn(),
@@ -94,7 +98,7 @@ function retitleReply(over: Record<string, unknown> = {}) {
 }
 
 /** Render and wait for the first paint after settings load. */
-async function renderPage(overrides: Record<string, unknown> = {}, models: unknown[] = MODELS) {
+async function renderPage(overrides: Record<string, unknown> = {}, models: unknown[] = MODELS, settledOn = "Who lives here") {
   mockApi.getSettings.mockResolvedValue(serverSettings(overrides));
   mockApi.listModels.mockResolvedValue(models);
   mockApi.listProfiles.mockResolvedValue({ profiles: MEMBERS });
@@ -108,7 +112,7 @@ async function renderPage(overrides: Record<string, unknown> = {}, models: unkno
   mockApi.updateSettings.mockImplementation(async (patch: Record<string, unknown>) =>
     serverSettings({ ...overrides, ...patch }));
   const view = render(<SettingsCatalogueView />);
-  await screen.findByText("Who lives here");
+  await screen.findByText(settledOn);
   return view;
 }
 
@@ -715,6 +719,57 @@ describe("SettingsCatalogue", () => {
     });
   });
 
+  describe("the voice picker", () => {
+    // Shaped as `listModels` maps a Kokoro row: name is the voice id, filename its `.bin`.
+    const kokoro = (name: string) => ({
+      id: `tts_kokoro/${name}`, provider: "tts_kokoro", category: "tts_kokoro", name,
+      filename: `${name}.bin`, is_active: false, downloaded: true,
+    });
+    const VOICES = [
+      ...MODELS,
+      kokoro("af_heart"),
+      kokoro("bf_emma"),
+      {
+        id: "tts_piper/lessac", provider: "tts_piper", category: "tts_piper", name: "lessac",
+        display_name: "Lessac", filename: "en_US-lessac-medium.onnx", is_active: false, downloaded: true,
+      },
+    ];
+    const voicePicker = async (overrides: Record<string, unknown>) => {
+      await renderPage(overrides, VOICES);
+      fireEvent.click(screen.getByRole("button", { name: /^Voice/ }));
+      return screen.getByLabelText("Voice") as HTMLSelectElement;
+    };
+    const texts = (select: HTMLSelectElement) => [...select.options].map((o) => o.text);
+
+    it("shows the installed Kokoro voice the pond stores by id as installed, by its name", async () => {
+      const voice = await voicePicker({ voice_tts_voice: "af_heart" });
+      expect(voice.value).toBe("af_heart");
+      expect(texts(voice).some((t) => t.includes("not installed"))).toBe(false);
+      expect(texts(voice)).toContain("Heart (American English, female)");
+      expect(texts(voice).join("|")).not.toMatch(/Af_Heart/);
+    });
+
+    it("saves a Kokoro voice as its id, never its file name", async () => {
+      const voice = await voicePicker({ voice_tts_voice: "af_heart" });
+      fireEvent.change(voice, { target: { value: "bf_emma" } });
+      fireEvent.click(await screen.findByRole("button", { name: /Save 1 change/ }));
+      await waitFor(() => expect(mockApi.updateSettings).toHaveBeenCalledWith({ voice_tts_voice: "bf_emma" }));
+    });
+
+    it("shows a value saved as a file name as its voice, without saving a change", async () => {
+      const voice = await voicePicker({ voice_tts_voice: "af_heart.bin" });
+      expect(voice.value).toBe("af_heart");
+      expect(texts(voice).some((t) => t.includes("not installed"))).toBe(false);
+      expect(screen.queryByRole("button", { name: /Save 1 change/ })).toBeNull();
+    });
+
+    it("keeps a Piper voice on the file name its resolver reads", async () => {
+      const voice = await voicePicker({ voice_tts_voice: "en_US-lessac-medium.onnx" });
+      expect(voice.value).toBe("en_US-lessac-medium.onnx");
+      expect(texts(voice)).toContain("Lessac");
+    });
+  });
+
   it("offers the device's own time zone when it differs from the saved one", async () => {
     deviceZoneValue = "Africa/Kampala";
     await renderPage({ timezone: "UTC" });
@@ -803,6 +858,15 @@ describe("Connections category", () => {
     mockApi.getSystemInfo.mockResolvedValue({ platform: "linux" });
   });
 
+  it("opens straight at Connections when the pairing page asks, and only that once", async () => {
+    openSettingsAt("connections");
+    await renderPage({}, MODELS, "Waiting to be claimed (card 4e81)");
+    expect(screen.getByRole("heading", { level: 2, name: "Connections" })).toBeTruthy();
+    cleanup();
+    await renderPage();
+    expect(screen.queryByRole("heading", { level: 2, name: "Connections" })).toBeNull();
+  });
+
   it("shows Wi-Fi, Ethernet, Bluetooth and Pairing, each with what the pond says about it", async () => {
     await openConnections();
     expect(screen.getByRole("heading", { level: 2, name: "Connections" })).toBeTruthy();
@@ -816,6 +880,8 @@ describe("Connections category", () => {
     expect(screen.getByText("eth0")).toBeTruthy();
     expect(screen.getByText("Visible to phones")).toBeTruthy();
     expect(await screen.findByText("Waiting to be claimed (card 4e81)")).toBeTruthy();
+    // Remote access moved here from the pairing page, under Pairing.
+    expect(screen.getByRole("region", { name: "Remote access" }).textContent).toContain("remote access choice");
   });
 
   it("holds the two switches, which no longer sit under Privacy and Security", async () => {

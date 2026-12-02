@@ -257,35 +257,6 @@
   flex-shrink: 0;
 }
 
-.chat2__input input {
-  flex: 1;
-  border: 1px solid var(--line);
-  background: var(--color-surface);
-  border-radius: 16px;
-  padding: 14px 18px;
-  font-family: inherit;
-  font-size: 14.5px;
-  font-weight: 500;
-  color: var(--ink);
-  outline: none;
-  transition: border 0.15s;
-}
-
-.chat2__input input:focus {
-  border-color: var(--pp);
-  box-shadow: 0 0 0 3px var(--pp-50);
-}
-
-.chat2__input input::placeholder {
-  color: #A8A8B3;
-  font-weight: 500;
-}
-
-.chat2__input input:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
 .ch-mic,
 .ch-send {
   width: 48px;
@@ -345,7 +316,6 @@
 }
 .chat2__textarea:focus {
   border-color: var(--pp);
-  box-shadow: 0 0 0 3px var(--pp-50);
 }
 .chat2__textarea::placeholder {
   color: #A8A8B3;
@@ -1155,10 +1125,10 @@
   flex-shrink: 0;
 }
 
-/* The lift on focus is the one place this screen raises its voice. */
+/* One ring: the composer's border is the highlight, with no halo outside it,
+   and the borderless textarea inside it draws none of its own. */
 .chat2__composer:focus-within {
   border-color: var(--color-accent);
-  box-shadow: 0 0 0 4px var(--color-accent-soft), var(--shadow-sm);
 }
 
 /* The textarea has no chrome of its own — the box around it is the control. */
@@ -1173,11 +1143,6 @@
   max-height: 168px;
   font-size: var(--text-md);
   line-height: 1.5;
-}
-
-.chat2__composer .chat2__textarea:focus {
-  border: 0;
-  box-shadow: none;
 }
 
 .ch-icon-btn {
@@ -1343,6 +1308,13 @@
 .ch-row--user  { margin-top: var(--space-5); }
 .ch-row--user:first-child { margin-top: 0; }
 
+/* Two of Goose's messages in a row (a schedule's answer, then a reminder, in
+   the Goose thread) are two beats too. Without the user's message between them
+   the gap was 8px, and the first one's actions, which hang 24px below it (see
+   "Reclaim the strip" below), sat on the second one's "From your schedule"
+   line. The same 28px as between turns. */
+.ch-row--goose + .ch-row--goose { margin-top: var(--space-5); }
+
 /* ── Reclaim the strip the hidden furniture was holding ──────────────────
  *
  * Measured: an assistant row was 61px tall for 25px of text, because the
@@ -1405,26 +1377,6 @@
 
 /* The user bubble still hugs its text; it is a discrete object, not a column. */
 .ch-row--user .ch-bubble-wrap { max-width: min(80%, 68ch); }
-
-/* ── One glow ────────────────────────────────────────────────────────────
- *
- * The composer drew its own focus ring AND the textarea inside it drew the
- * app-wide one from `base.css`, so focusing produced two nested purple
- * rectangles. The surface owns the highlight; the control inside it does not.
- */
-
-.chat2__composer .chat2__textarea:focus,
-.chat2__composer .chat2__textarea:focus-visible {
-  outline: none !important;
-  box-shadow: none !important;
-  border: 0 !important;
-}
-
-/* A single soft ring — no second inset shadow stacked under it. */
-.chat2__composer:focus-within {
-  border-color: var(--color-accent);
-  box-shadow: 0 0 0 4px var(--color-accent-soft);
-}
 
 /* ── Room to breathe ─────────────────────────────────────────────────────
  * The model chip and shortcut were pressed against the composer.

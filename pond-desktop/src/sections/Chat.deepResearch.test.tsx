@@ -21,6 +21,8 @@ import { OTHER_ID, STARTED_TEXT, TASK_ID, taskOf } from "../longtasks/longTaskFi
 
 vi.mock("../api/PondApiClient", () => ({
   api: {
+    // The empty chat lists idea cards to start from; none here.
+    listIdeaCards: vi.fn().mockResolvedValue({ cards: [], set: { state: "none", made_at: null } }),
     chatStream: vi.fn(),
     listSessions: vi.fn(),
     getSessionMessages: vi.fn(),
@@ -463,7 +465,10 @@ describe("Chat, sending a research question", () => {
     expect(vi.mocked(api.chatStream).mock.calls[1][6]).toBe(true);
   });
 
-  it("sends a suggestion chip as an ordinary message, and keeps the mode for the box", async () => {
+  it("sends an idea chip as an ordinary message, and keeps the mode for the box", async () => {
+    vi.mocked(api.listIdeaCards).mockResolvedValue({
+      cards: [{ id: "idea-1", title: "What can you help me with?" }],
+    } as never);
     vi.mocked(api.chatStream).mockReturnValue(
       makeStream([{ type: "text", content: "I can help with plenty." }, { done: true, session_id: "sess-1", type: "done" }]),
     );

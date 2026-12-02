@@ -35,6 +35,7 @@ use pond_core::security::ports::handshake::{
 };
 use pond_core::shared::ports::event_bus::BusEvent;
 use pond_core::shared::services::chat::ChatService;
+use pond_core::user_data::domain::config_change::{ConfigChange, ConfigChangeKind};
 use pond_core::user_data::domain::onboarding::OnboardingStep;
 use pond_core::user_data::domain::profile::{CreateProfileRequest, Role};
 use pond_core::user_data::domain::schedule::{
@@ -53,6 +54,7 @@ use pond_core::user_data::ports::scheduler::{
     CreateScheduleRequest, SchedulerPort, UpdateScheduleRequest,
 };
 use pond_core::user_data::ports::session_storage::SessionStorageError;
+use pond_core::user_data::services::audited_settings_repository::record_config_change;
 use pond_core::user_data::services::face_recognition_slot::{
     FaceModelsProgress, FaceRecognitionNotReady,
 };
@@ -4382,54 +4384,47 @@ async fn drive_turn(
         }
     }
 
-    // ── Adversarial answer review (post-inference) ───────────────
-    // A `review_revision` frame tells the frontend to replace the streamed text.
+    // ── Answer review (post-inference) ───────────────────────────────
+    // Only a revision that beat the streamed answer sends `review_revision`, which tells the
+    // client to replace the text; otherwise the answer stands as streamed.
+    if !timed_out
+        && !cancelled
+        && !turn.full_text.trim().is_empty()
+        && pond_core::models::services::answer_review::should_review(
+            &settings.review_mode,
+            !turn.tool_results.is_empty(),
+        )
     {
-        let should_review = !timed_out
-            && !cancelled
-            && match settings.review_mode.as_str() {
-                "on" => true,
-                "auto" => {
-                    let msg = req.message.to_lowercase();
-                    msg.contains('?')
-                        || msg.starts_with("what ")
-                        || msg.starts_with("how ")
-                        || msg.starts_with("why ")
-                        || msg.starts_with("explain ")
-                        || msg.starts_with("compare ")
-                        || msg.starts_with("analyze ")
+        if let Some(ref reviewer) = state.answer_reviewer {
+            let status =
+                json!({"type": "review_status", "content": "Reviewing answer..."}).to_string();
+            run.push(status, false);
+
+            match reviewer
+                .review(&req.message, &turn.full_text, &turn.tool_results)
+                .await
+            {
+                Ok(result) if result.was_revised() => {
+                    turn.full_text = result.final_answer.clone();
+                    let data = json!({
+                        "type": "review_revision",
+                        "content": result.final_answer,
+                        "score": result.verdict.as_ref().map(|v| v.score),
+                        "rounds": result.rounds,
+                    })
+                    .to_string();
+                    run.push(data, false);
                 }
-                _ => false,
-            };
-
-        if should_review {
-            if let Some(ref reviewer) = state.answer_reviewer {
-                let status =
-                    json!({"type": "review_status", "content": "Reviewing answer..."}).to_string();
-                run.push(status, false);
-
-                match reviewer.review(&req.message, &turn.full_text, None).await {
-                    Ok(result) if result.was_revised => {
-                        turn.full_text = result.final_answer.clone();
-                        let data = json!({
-                            "type": "review_revision",
-                            "content": result.final_answer,
-                            "score": result.verdict.score,
-                            "rounds": result.rounds,
-                        })
-                        .to_string();
-                        run.push(data, false);
-                    }
-                    Ok(result) => {
-                        let status = json!({
-                            "type": "review_status",
-                            "content": format!("Answer verified (score: {}/5)", result.verdict.score),
-                        }).to_string();
-                        run.push(status, false);
-                    }
-                    Err(e) => {
-                        tracing::warn!("Answer review failed (non-fatal): {}", e);
-                    }
+                Ok(result) => {
+                    let content = match &result.verdict {
+                        Some(v) => format!("Answer checked (score: {}/5)", v.score),
+                        None => "Answer not checked: the review gave no verdict".to_string(),
+                    };
+                    let status = json!({"type": "review_status", "content": content}).to_string();
+                    run.push(status, false);
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "answer review failed; the answer stands");
                 }
             }
         }
@@ -7478,6 +7473,57 @@ async fn refuse_primary_profile_that_is_not_a_member(
     }
 }
 
+/// Whether this request is the setup wizard's own while the pond is not set up: from the device
+/// that claimed the pond, or, on a pond nobody has claimed, from the tokenless host the
+/// middleware confines the wizard to. The wizard picks the model and the main member for a
+/// household that may still hold members from before a reset; other paired devices keep their
+/// household role.
+async fn is_the_setup_wizard(
+    state: &Arc<AppState>,
+    principal: Option<&axum::Extension<pond_core::security::ports::policy::Principal>>,
+) -> bool {
+    use pond_core::network::domain::setup_record::ClaimState;
+    if state.skip_onboarding {
+        return false;
+    }
+    // A failed read counts as set up, as in the middleware, so the owner gates stay shut.
+    let onboarded = state.onboarding_repo.is_complete().await.unwrap_or(true);
+    let device = proven_device(principal);
+    // A token whose device lookup failed also carries no device; only the tokenless host is the wizard.
+    if device.id().is_none() && !tokenless_host(principal.map(|p| &p.0)) {
+        return false;
+    }
+    let (claimed, claimant) = match state.setup_claims.as_ref() {
+        None => (false, None),
+        Some(claims) => (
+            !matches!(claims.claim_state().await, Ok(ClaimState::Unclaimed)),
+            claims.claimed_by().await.ok().flatten(),
+        ),
+    };
+    wizard_caller(onboarded, claimed, device.id(), claimant.as_deref())
+}
+
+/// No token at all, or the dev bypass's loopback principal: how the device-less wizard arrives.
+fn tokenless_host(principal: Option<&pond_core::security::ports::policy::Principal>) -> bool {
+    principal.is_none_or(|p| p.kind == pond_core::security::ports::policy::PrincipalKind::Loopback)
+}
+
+/// [`is_the_setup_wizard`] once its reads are done; a failed claim read counts as claimed.
+fn wizard_caller(
+    onboarded: bool,
+    claimed: bool,
+    device: Option<&str>,
+    claimant: Option<&str>,
+) -> bool {
+    if onboarded {
+        return false;
+    }
+    match device {
+        Some(device) => claimant == Some(device),
+        None => !claimed,
+    }
+}
+
 /// Only the owner changes the household's primary member. A pond that names nobody yet, in
 /// settings or in the main member's seat, takes its first from whoever sets it up.
 async fn refuse_primary_profile_change_by_a_non_owner(
@@ -7485,6 +7531,7 @@ async fn refuse_primary_profile_change_by_a_non_owner(
     principal: Option<&axum::Extension<pond_core::security::ports::policy::Principal>>,
     patch: &Value,
     current: &Settings,
+    setup_wizard: bool,
 ) -> Result<(), (StatusCode, Json<Value>)> {
     use pond_core::user_data::services::household_permission::{
         may_manage_household_roles, PermissionDecision,
@@ -7492,6 +7539,9 @@ async fn refuse_primary_profile_change_by_a_non_owner(
     let Some(asked) = patch.get("primary_profile_id") else {
         return Ok(());
     };
+    if setup_wizard {
+        return Ok(());
+    }
     let asked = asked.as_str().unwrap_or_default();
     let named = current.primary_profile_id.as_deref().unwrap_or_default();
     if asked == named {
@@ -7532,9 +7582,12 @@ pub(crate) async fn update_settings(
         )
     })?;
 
+    let setup_wizard = is_the_setup_wizard(&state, principal.as_ref()).await;
+
     // Only the model fields are owner-gated; the rest of this patch may touch unrelated settings
     // (voice, appearance, retention, ...) that any household member may already freely change.
-    if patch.get("chat_model").is_some() || patch.get("chat_provider").is_some() {
+    if !setup_wizard && (patch.get("chat_model").is_some() || patch.get("chat_provider").is_some())
+    {
         use pond_core::user_data::services::household_permission::{
             may_change_model, PermissionDecision,
         };
@@ -7582,8 +7635,14 @@ pub(crate) async fn update_settings(
     }
 
     refuse_primary_profile_that_is_not_a_member(&state, &patch).await?;
-    refuse_primary_profile_change_by_a_non_owner(&state, principal.as_ref(), &patch, &current)
-        .await?;
+    refuse_primary_profile_change_by_a_non_owner(
+        &state,
+        principal.as_ref(),
+        &patch,
+        &current,
+        setup_wizard,
+    )
+    .await?;
 
     let mut base =
         serde_json::to_value(&current).unwrap_or(serde_json::Value::Object(Default::default()));
@@ -7885,6 +7944,12 @@ async fn get_warmup(State(state): State<Arc<AppState>>) -> Json<Value> {
     Json(v)
 }
 
+/// Upcoming days the weather widget's `forecast` carries, after today.
+///
+/// A week: the dashboard shows as many as the card has room for, so a taller card shows more days
+/// instead of leaving the space empty. Open-Meteo serves up to 16 days in the same one request.
+const WEATHER_UPCOMING_DAYS: u8 = 7;
+
 /// Weather widget data; `{"enabled": false}` (not an error) when no location is set.
 async fn get_weather(
     State(state): State<Arc<AppState>>,
@@ -7909,12 +7974,16 @@ async fn get_weather(
             Json(json!({"error": format!("Failed to fetch weather: {e:#}")})),
         )
     })?;
-    let forecast = provider.forecast(4).await.map_err(|e| {
-        (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({"error": format!("Failed to fetch forecast: {e:#}")})),
-        )
-    })?;
+    // Today plus the upcoming days: today supplies the high and low, the rest the day tiles.
+    let forecast = provider
+        .forecast(WEATHER_UPCOMING_DAYS + 1)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({"error": format!("Failed to fetch forecast: {e:#}")})),
+            )
+        })?;
 
     let (hi, lo) = forecast
         .days
@@ -7924,20 +7993,6 @@ async fn get_weather(
             current.temperature_c.round() as i64,
             current.temperature_c.round() as i64,
         ));
-
-    let upcoming: Vec<Value> = forecast
-        .days
-        .iter()
-        .skip(1)
-        .take(3)
-        .map(|d| {
-            json!({
-                "d": weather_short_weekday(&d.date),
-                "i": weather_icon_key(&d.description),
-                "t": d.temp_max_c.round() as i64,
-            })
-        })
-        .collect();
 
     Ok(Json(json!({
         "enabled": true,
@@ -7954,8 +8009,24 @@ async fn get_weather(
         // Whether it is day where the Pond is, from the weather service, so a client draws a
         // clear night as the moon without working out the sun's times in the Pond's time zone.
         "is_day": current.is_day,
-        "forecast": upcoming,
+        "forecast": weather_upcoming(&forecast.days),
     })))
+}
+
+/// The widget's day tiles: every day after today, up to [`WEATHER_UPCOMING_DAYS`], as
+/// `{d: short weekday, i: icon key, t: rounded high}`.
+fn weather_upcoming(days: &[pond_adapters_weather::ForecastDay]) -> Vec<Value> {
+    days.iter()
+        .skip(1)
+        .take(WEATHER_UPCOMING_DAYS.into())
+        .map(|d| {
+            json!({
+                "d": weather_short_weekday(&d.date),
+                "i": weather_icon_key(&d.description),
+                "t": d.temp_max_c.round() as i64,
+            })
+        })
+        .collect()
 }
 
 /// Maps a WMO description (`pond-adapters-weather`'s `wmo.rs`) to one of the dashboard widget's
@@ -8789,10 +8860,18 @@ async fn list_models(
         .map(|s| s.memory_status())
         .unwrap_or_default();
     let footing = crate::model_views::MemoryFooting::read(&state, &memory);
+    let fastembed_root = fastembed_cache_root(&state);
 
     for m in &records {
         let mut dto = record_to_dto(m, &assignments, &holders, state.engine_availability);
         footing.weigh(&mut dto);
+        // A built-in memory model names no file of ours; whether it is here is whether
+        // fastembed's cache holds its weights, so it is listed as on the device when it is.
+        if is_fastembed(m) {
+            if let Some(root) = &fastembed_root {
+                dto.downloaded = pond_infra::fastembed_embedding::weights_cached(&m.name, root);
+            }
+        }
         if let Some(v) = vision.get(&m.id) {
             dto.reads_images = Some(v.reads_images);
             dto.image_support_bytes = v.image_support_bytes;
@@ -8975,6 +9054,18 @@ async fn download_model(
     Ok(Json(started))
 }
 
+/// A memory model fastembed fetches and caches itself: an embedding row with no file of ours.
+fn is_fastembed(m: &ModelRecord) -> bool {
+    m.category == ModelCategory::Embedding && m.filename.is_none()
+}
+
+/// Where fastembed caches weights on this pond: the directory the embedder hands it, under
+/// `HF_HOME` when that is set. `None` without a data directory.
+fn fastembed_cache_root(state: &AppState) -> Option<std::path::PathBuf> {
+    let dir = model_layout::dir_for(state.data_dir.as_ref()?, &ModelCategory::Embedding)?;
+    Some(pond_infra::fastembed_embedding::cache_root(&dir))
+}
+
 /// DELETE /api/v1/models/{category}/{name} — deletes the file but keeps the catalog row.
 async fn delete_model(
     State(state): State<Arc<AppState>>,
@@ -9052,6 +9143,47 @@ async fn delete_model(
                 )
             })),
         ));
+    }
+
+    // fastembed's own cache entry is the model's only copy; left behind, the row would read as
+    // on the device again on the next list.
+    if is_fastembed(&m) {
+        let root = fastembed_cache_root(&state);
+        let repo_of = |name: &str| {
+            root.as_deref()
+                .and_then(|root| pond_infra::fastembed_embedding::cached_repo_dir(name, root))
+        };
+        let cached = repo_of(&m.name);
+        // The memory embedder comes from settings with no assignment row, so the job check misses it.
+        let embedder = state.settings_repo.get().await.ok().map(|s| {
+            pond_core::models::domain::embedding_models::EmbedderChoice::resolve(&s)
+                .model()
+                .filter(|e| e.gguf().is_none())
+                .and_then(|e| repo_of(e.name))
+        });
+        if cached.is_some() && embedder.as_ref().is_none_or(|live| *live == cached) {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": format!(
+                        "{} is doing a job right now (memory). Give that job to another model first.",
+                        crate::model_views::title_of(&m)
+                    )
+                })),
+            ));
+        }
+        if let Some(dir) = cached {
+            if tokio::fs::metadata(&dir).await.is_ok() {
+                tokio::fs::remove_dir_all(&dir).await.map_err(|e| {
+                    tracing::warn!(model = %m.name, error = %e, "could not delete fastembed's cached weights");
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"error": format!("Failed to delete the model's files: {e}")})),
+                    )
+                })?;
+                tracing::info!(model = %m.name, dir = %dir.display(), "deleted fastembed's cached weights");
+            }
+        }
     }
 
     let path = match (&m.filename, &state.data_dir) {
@@ -9219,13 +9351,16 @@ async fn activate_model(
     use pond_core::user_data::services::household_permission::{
         may_change_model, PermissionDecision,
     };
-    let caller_role = resolve_role_from_principal(&state, principal.as_ref()).await;
-    if let PermissionDecision::Denied {
-        reason,
-        grantable_by,
-    } = may_change_model(caller_role)
-    {
-        return Err(permission_denied(&state, reason, grantable_by).await);
+    // The phone's setup picks the model here, on a reset pond that may still hold an owner.
+    if !is_the_setup_wizard(&state, principal.as_ref()).await {
+        let caller_role = resolve_role_from_principal(&state, principal.as_ref()).await;
+        if let PermissionDecision::Denied {
+            reason,
+            grantable_by,
+        } = may_change_model(caller_role)
+        {
+            return Err(permission_denied(&state, reason, grantable_by).await);
+        }
     }
 
     let Some(model_repo) = state.model_repo.clone() else {
@@ -11113,6 +11248,9 @@ struct ActivitySummaryParams {
 }
 
 /// `GET /api/v1/activity/summary` — per-category counts over at most `ACTIVITY_MAX_LIMIT` events.
+///
+/// `truncated` is true when the window held at least that many, so `total` is a floor and a
+/// reader shows it as "1000+" rather than as an exact count.
 async fn activity_summary(
     State(state): State<Arc<AppState>>,
     axum::extract::Query(params): axum::extract::Query<ActivitySummaryParams>,
@@ -11154,6 +11292,7 @@ async fn activity_summary(
             )
         })?;
 
+    let truncated = events.len() >= ACTIVITY_MAX_LIMIT;
     let mut by_category: std::collections::BTreeMap<String, usize> =
         std::collections::BTreeMap::new();
     let mut total = 0usize;
@@ -11173,6 +11312,7 @@ async fn activity_summary(
         "window": window,
         "since": since.to_rfc3339(),
         "total": total,
+        "truncated": truncated,
         "by_category": by_category,
     })))
 }
@@ -13072,7 +13212,10 @@ async fn pause_schedule(
         return refusal;
     }
     match scheduler.pause_task(&id).await {
-        Ok(()) => (StatusCode::OK, Json(json!({"paused": id}))),
+        Ok(()) => {
+            record_user_change(&state, ConfigChangeKind::Schedule, &id, "paused").await;
+            (StatusCode::OK, Json(json!({"paused": id})))
+        }
         Err(e) => (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))),
     }
 }
@@ -13095,7 +13238,10 @@ async fn resume_schedule(
         return refusal;
     }
     match scheduler.resume_task(&id).await {
-        Ok(()) => (StatusCode::OK, Json(json!({"resumed": id}))),
+        Ok(()) => {
+            record_user_change(&state, ConfigChangeKind::Schedule, &id, "active").await;
+            (StatusCode::OK, Json(json!({"resumed": id})))
+        }
         // The schedule exists and stays paused: a conflict with its state, not a missing id.
         Err(e) if e.downcast_ref::<OneShotTimePassed>().is_some() => (
             StatusCode::CONFLICT,
@@ -13517,7 +13663,10 @@ async fn pause_rule(
         return r;
     }
     match scheduler.pause_task(&id).await {
-        Ok(()) => (StatusCode::OK, Json(json!({"paused": id}))),
+        Ok(()) => {
+            record_user_change(&state, ConfigChangeKind::Schedule, &id, "paused").await;
+            (StatusCode::OK, Json(json!({"paused": id})))
+        }
         Err(e) => (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))),
     }
 }
@@ -13535,7 +13684,10 @@ async fn resume_rule(
         return r;
     }
     match scheduler.resume_task(&id).await {
-        Ok(()) => (StatusCode::OK, Json(json!({"resumed": id}))),
+        Ok(()) => {
+            record_user_change(&state, ConfigChangeKind::Schedule, &id, "active").await;
+            (StatusCode::OK, Json(json!({"resumed": id})))
+        }
         Err(e) => (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))),
     }
 }
@@ -14880,6 +15032,7 @@ async fn add_extension_handler(
     };
     match manager.add_extension(req.clone()).await {
         Ok(info) => {
+            record_user_change(&state, ConfigChangeKind::Extension, &req.name, "added").await;
             // Persist so the server reconnects on restart.
             if let Some(repo) = &state.mcp_server_repo {
                 let cfg = pond_core::mcp::ports::mcp_server::McpServerConfig {
@@ -14941,6 +15094,7 @@ async fn remove_extension_handler(
     };
     match manager.remove_extension(&name).await {
         Ok(()) => {
+            record_user_change(&state, ConfigChangeKind::Extension, &name, "removed").await;
             if let Some(repo) = &state.mcp_server_repo {
                 if let Err(e) = repo.delete(&name).await {
                     tracing::warn!("Failed to remove persisted MCP server '{name}': {e}");
@@ -14953,6 +15107,13 @@ async fn remove_extension_handler(
         }
         Err(e) => (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))).into_response(),
     }
+}
+
+/// Record an extension or schedule change the user made: a `giap::trace` line and an activity
+/// event. The previous state is not looked up, so the change carries only its new state.
+async fn record_user_change(state: &AppState, kind: ConfigChangeKind, key: &str, to: &str) {
+    let change = ConfigChange::new(kind, key, None, Some(to.to_string()));
+    record_config_change(state.event_log.as_deref(), &change).await;
 }
 
 /// `PATCH /api/v1/extensions/{name}` — `{"enabled": bool}`; applies to future Goose sessions.
@@ -14985,6 +15146,8 @@ pub(crate) async fn toggle_extension_handler(
 
     match manager.set_enabled(&name, enabled).await {
         Ok(()) => {
+            let to = if enabled { "enabled" } else { "disabled" };
+            record_user_change(&state, ConfigChangeKind::Extension, &name, to).await;
             if let Some(repo) = &state.mcp_server_repo {
                 if let Err(e) = repo.set_enabled(&name, enabled).await {
                     tracing::warn!("Failed to persist enabled state for '{}': {e}", name);
@@ -15236,6 +15399,7 @@ pub(crate) async fn install_marketplace_handler(
 
     match manager.add_extension(req.clone()).await {
         Ok(info) => {
+            record_user_change(&state, ConfigChangeKind::Extension, &req.name, "added").await;
             // Persist so the extension reconnects on restart. Key values stay in the secret store
             // only, and the per-run token is minted again at every start.
             if let Some(repo) = &state.mcp_server_repo {
@@ -25034,8 +25198,48 @@ mod session_preview_tests {
 }
 
 #[cfg(test)]
-mod weather_icon_tests {
-    use super::weather_icon_key;
+mod weather_tests {
+    use super::{weather_icon_key, weather_upcoming};
+    use pond_adapters_weather::ForecastDay;
+
+    fn day(date: &str, high: f64) -> ForecastDay {
+        ForecastDay {
+            date: date.into(),
+            description: "Clear sky".into(),
+            temp_max_c: high,
+            temp_min_c: 10.0,
+            precipitation_sum_mm: 0.0,
+            precipitation_probability_pct: 0,
+            wind_speed_max_kmh: 0.0,
+            uv_index_max: 0.0,
+            sunrise: String::new(),
+            sunset: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_widget_forecast_is_the_week_after_today() {
+        // 2026-11-16 is a Monday; the provider is asked for today plus seven.
+        let days: Vec<ForecastDay> = (16..=23)
+            .map(|d| day(&format!("2026-11-{d}"), f64::from(d)))
+            .collect();
+
+        let upcoming = weather_upcoming(&days);
+
+        assert_eq!(upcoming.len(), 7);
+        assert_eq!(upcoming[0]["d"], "Tue", "today is not a tile");
+        assert_eq!(upcoming[0]["t"], 17);
+        assert_eq!(upcoming[6]["d"], "Mon");
+        assert_eq!(upcoming[0]["i"], "sun");
+    }
+
+    #[test]
+    fn a_short_forecast_gives_the_days_it_has() {
+        let days = [day("2026-11-16", 20.0), day("2026-11-17", 21.0)];
+
+        assert_eq!(weather_upcoming(&days).len(), 1);
+        assert!(weather_upcoming(&days[..1]).is_empty());
+    }
 
     #[test]
     fn every_wmo_description_gets_the_icon_of_its_own_condition() {
@@ -25059,6 +25263,52 @@ mod weather_icon_tests {
         ] {
             assert_eq!(weather_icon_key(description), icon, "{description}");
         }
+    }
+}
+
+#[cfg(test)]
+mod setup_wizard_tests {
+    use super::{tokenless_host, wizard_caller};
+    use pond_core::security::ports::policy::{Principal, PrincipalKind};
+
+    #[test]
+    fn a_token_whose_device_was_not_found_is_not_the_tokenless_host() {
+        assert!(tokenless_host(None));
+        assert!(tokenless_host(Some(&Principal::loopback())));
+        let unknown = Principal {
+            kind: PrincipalKind::Token("unknown".into()),
+            ..Principal::loopback()
+        };
+        assert!(!tokenless_host(Some(&unknown)));
+    }
+
+    #[test]
+    fn the_claimant_runs_the_wizard_and_no_other_phone_does() {
+        assert!(wizard_caller(
+            false,
+            true,
+            Some("claimant"),
+            Some("claimant")
+        ));
+        assert!(!wizard_caller(false, true, Some("other"), Some("claimant")));
+        assert!(!wizard_caller(false, true, Some("claimant"), None));
+    }
+
+    #[test]
+    fn the_tokenless_host_runs_it_only_on_an_unclaimed_pond() {
+        assert!(wizard_caller(false, false, None, None));
+        assert!(!wizard_caller(false, true, None, Some("claimant")));
+    }
+
+    #[test]
+    fn a_set_up_pond_has_no_wizard() {
+        assert!(!wizard_caller(
+            true,
+            true,
+            Some("claimant"),
+            Some("claimant")
+        ));
+        assert!(!wizard_caller(true, false, None, None));
     }
 }
 

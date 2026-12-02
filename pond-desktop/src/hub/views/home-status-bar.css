@@ -214,6 +214,17 @@
   }
 }
 
+/* Two labelled pills, the clock and the avatar overflow an 800px kiosk; the list pill keeps its
+   icon and its accessible name, and "Done arranging" keeps its words. */
+@media (max-width: 1100px) {
+  .hbar__arrange--list {
+    padding: 0 12px;
+  }
+  .hbar__arrange--list .hbar__arrange-label {
+    display: none;
+  }
+}
+
 @media (max-width: 480px) {
   .hbar__date {
     display: none;

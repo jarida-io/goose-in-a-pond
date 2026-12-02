@@ -1255,6 +1255,27 @@ fn report_acceleration() {
     }
 }
 
+/// The serve path's settings repository: SQLite, wrapped so every change is logged as a
+/// `giap::trace` line and an activity event. The events pass the redacting event log, so a value
+/// that slips past the audit's own classification is still scrubbed on the way in.
+fn audited_settings_repo(
+    system: &sqlx::Pool<sqlx::Sqlite>,
+    logs: &sqlx::Pool<sqlx::Sqlite>,
+    redactor: &Arc<dyn pond_core::security::ports::redactor::Redactor>,
+) -> Arc<dyn pond_core::user_data::ports::settings::SettingsRepository + Send + Sync> {
+    Arc::new(
+        pond_core::user_data::services::audited_settings_repository::AuditedSettingsRepository::new(
+            Arc::new(SqliteSettingsRepository::new(system.clone())),
+            Arc::new(
+                pond_core::security::services::redacting_event_log::RedactingEventLog::new(
+                    Arc::new(SqliteEventLog::new(logs.clone())),
+                    redactor.clone(),
+                ),
+            ),
+        ),
+    )
+}
+
 async fn run_server(
     static_dir: std::path::PathBuf,
     open: bool,
@@ -1278,6 +1299,32 @@ async fn run_server(
     apply_face_recognition_defaults();
 
     let data_dir = default_data_dir();
+    // First, so that a start that fails later still leaves the marker that tells the next start
+    // whether this run ended gracefully.
+    let process_started = std::time::Instant::now();
+    let boot_id = pond_infra::host_run::read_boot_id();
+    let previous_run = match pond_infra::host_run::begin(&data_dir, boot_id.as_deref()) {
+        Ok(previous) => {
+            tracing::info!(
+                target: "giap::trace",
+                kind = "pond_run_started",
+                previous_shutdown = ?previous.shutdown,
+                rebooted = ?previous.rebooted,
+                lost_power = previous.lost_power(),
+                "the Pond is starting"
+            );
+            previous
+        }
+        Err(error) => {
+            tracing::warn!(
+                target: "giap::trace",
+                kind = "run_marker_unavailable",
+                error = %format!("{error:#}"),
+                "could not read or write the run marker; a power cut before this start cannot be told"
+            );
+            pond_core::network::domain::pond_status::PreviousRun::from_marker(None, None)
+        }
+    };
     let db = Database::init(&data_dir).await?;
 
     // Idempotent (one stat() once migrated); per-file errors are logged, never fatal.
@@ -1300,6 +1347,10 @@ async fn run_server(
     }
 
     system_deps::warn_if_missing();
+
+    // Deterministic, rule-based redactor (no model in the loop), shared by every chokepoint below.
+    let redactor: Arc<dyn pond_core::security::ports::redactor::Redactor> =
+        Arc::new(pond_infra::rule_redactor::RuleRedactor::new());
 
     // ── Load settings early (drives model selection) ─────────────────────────
     let settings_repo_early = SqliteSettingsRepository::new(db.system.clone());
@@ -1371,7 +1422,7 @@ async fn run_server(
             role,
             &data_dir,
             Some(mic_handle.clone()),
-            Arc::new(SqliteSettingsRepository::new(db.system.clone())),
+            audited_settings_repo(&db.system, &db.logs, &redactor),
             None,
         );
         match supervisor.wait_ready(std::time::Duration::from_secs(5)) {
@@ -1524,7 +1575,7 @@ async fn run_server(
             whisper.clone(),
             &data_dir,
             Arc::new(SqliteModelRepository::new(db.system.clone())),
-            Arc::new(SqliteSettingsRepository::new(db.system.clone())),
+            audited_settings_repo(&db.system, &db.logs, &redactor),
             download_tracker.clone(),
         ));
         pond_api::speech_model::install(switch.clone());
@@ -1722,9 +1773,7 @@ async fn run_server(
     let onboarding_repo = Arc::new(SqlxOnboardingRepository::new(db.system.clone()));
     let session_storage: Arc<dyn pond_core::user_data::ports::session_storage::SessionStorage> =
         Arc::new(SqliteSessionStorage::new(db.system.clone()));
-    let settings_repo: Arc<
-        dyn pond_core::user_data::ports::settings::SettingsRepository + Send + Sync,
-    > = Arc::new(SqliteSettingsRepository::new(db.system.clone()));
+    let settings_repo = audited_settings_repo(&db.system, &db.logs, &redactor);
     let profile_repo: Arc<
         dyn pond_core::user_data::ports::profile::ProfileRepository + Send + Sync,
     > = Arc::new(SqliteProfileRepository::new(db.system.clone()));
@@ -1749,9 +1798,6 @@ async fn run_server(
     > = Arc::new(
         pond_infra::sqlite_guest_device_access::SqliteGuestDeviceAccess::new(db.system.clone()),
     );
-    // Deterministic, rule-based redactor (no model in the loop), shared by both chokepoints below.
-    let redactor: Arc<dyn pond_core::security::ports::redactor::Redactor> =
-        Arc::new(pond_infra::rule_redactor::RuleRedactor::new());
     // ── Embedder (the Memory-role model) ─────────────────────────────────────
     // Chosen before the memory/context repos and the agent, which read its model as they work;
     // loaded in the background once AppState exists, so a missing GGUF can be fetched.
@@ -1951,21 +1997,20 @@ async fn run_server(
     let inference_pool: Option<Arc<dyn pond_core::models::ports::inference_pool::InferencePool>> =
         None;
 
-    // Always built: routes.rs checks `review_mode` per request, so it toggles at runtime.
+    // Always built: routes.rs checks `review_mode` per request, and the reviewer reads its pass
+    // mark and round limit per review, so all three change without a restart.
     println!(
-        "  Answer Reviewer: ready (mode={}, threshold={}/5, max_rounds={})",
-        settings.review_mode, settings.review_pass_threshold, settings.review_max_rounds
+        "  Answer Reviewer: ready (mode={}; limits read per review)",
+        settings.review_mode
     );
     let answer_reviewer_for_http: Option<
         Arc<dyn pond_core::models::ports::answer_reviewer::AnswerReviewer>,
-    > = Some(Arc::new(GiapAnswerReviewer {
-        live_provider: llm_provider.clone(),
-        pass_threshold: settings.review_pass_threshold,
-        max_rounds: settings.review_max_rounds,
-    })
-        as Arc<
-            dyn pond_core::models::ports::answer_reviewer::AnswerReviewer,
-        >);
+    > = Some(Arc::new(
+        pond_core::models::services::answer_review::LlmAnswerReviewer::new(
+            llm_provider.clone(),
+            settings_repo.clone(),
+        ),
+    ));
 
     let db = Arc::new(db);
 
@@ -3914,6 +3959,41 @@ async fn run_server(
         targeted_notification_sender.clone(),
         spoken_watch_alerts,
     );
+    // The Pond's reports to the remote-access coordinator, so a phone away from home can learn
+    // why it does not answer, and the household's notice after a power cut.
+    #[cfg(unix)]
+    let read_host: Arc<
+        dyn Fn() -> pond_core::network::domain::pond_status::HostReading + Send + Sync,
+    > = {
+        let runtime = embedded.clone();
+        Arc::new(
+            move || pond_core::network::domain::pond_status::HostReading {
+                reporting: runtime.config().is_ok_and(|c| c.enabled) && runtime.registered(),
+                boot_id: boot_id.clone(),
+                uptime_seconds: pond_infra::host_run::read_uptime_seconds(),
+                process_seconds: process_started.elapsed().as_secs(),
+                clock_synchronized: runtime.clock_synchronized(),
+                node_state: runtime.state(),
+            },
+        )
+    };
+    #[cfg(unix)]
+    let status_reports = Arc::new(
+        pond_core::network::services::pond_status_reports::PondStatusReports::new(
+            Arc::new(pond_server::embedded_network::StatusViaHelper(
+                embedded.clone(),
+            )),
+            uuid::Uuid::new_v4().simple().to_string(),
+            previous_run,
+            process_started,
+        ),
+    );
+    #[cfg(unix)]
+    pond_server::system_notices::spawn_pond_status_reports(
+        status_reports.clone(),
+        read_host.clone(),
+        system_notices.clone(),
+    );
     #[cfg(unix)]
     {
         let runtime = embedded.clone();
@@ -5374,6 +5454,24 @@ async fn run_server(
         // stored before they stop.
         _ = async {
             shutdown_signal().await;
+            // First, while the home's connection is surely still up: phones away from home then
+            // say the Pond is restarting or updating rather than that it vanished.
+            #[cfg(unix)]
+            {
+                let reason = pond_infra::host_run::take_stop_intent(&data_dir)
+                    .unwrap_or(pond_core::network::domain::pond_status::StopReason::Shutdown);
+                if tokio::time::timeout(GOING_DOWN_WAIT, status_reports.going_down(reason, &read_host()))
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!(
+                        target: "giap::trace",
+                        kind = "pond_status_going_down_timed_out",
+                        reason = reason.as_str(),
+                        "the coordinator was not told the Pond is stopping in time; stopping anyway"
+                    );
+                }
+            }
             let waited = wait_for_turns_in_flight(&state, TURN_GRACE).await;
             tracing::info!(
                 target: "giap::trace",
@@ -5406,8 +5504,23 @@ async fn run_server(
     // other entry points; a second call finds nothing loaded.
     pond_adapters_goose::release_local_models(std::time::Duration::from_secs(20)).await;
 
+    // Last: from here on the next start calls this stop clean.
+    if let Err(error) = pond_infra::host_run::end(&data_dir) {
+        tracing::warn!(
+            target: "giap::trace",
+            kind = "run_marker_unremoved",
+            error = %format!("{error:#}"),
+            "could not mark this stop clean; the next start will think the Pond lost power"
+        );
+    }
+
     serve_result
 }
+
+/// How long a stop waits for the coordinator to take the Pond's `going_down` report. The helper
+/// that sends it gives up at 20 s; a stop should not wait that long for a courtesy.
+#[cfg(unix)]
+const GOING_DOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// Resolves on Ctrl-C, or SIGTERM on Unix (what `systemctl stop` and `docker stop` send).
 /// How long a stop waits for turns in flight. Shorter than systemd's default stop timeout, so
@@ -6688,144 +6801,6 @@ async fn run_chat(
     Ok(())
 }
 
-// ── Adversarial Answer Reviewer ───────────────────────────────────────────────
-
-/// Critiques answers with the main LLM and sends below-threshold ones back for revision.
-struct GiapAnswerReviewer {
-    /// Read per review, so it always uses the currently loaded model.
-    live_provider:
-        Arc<tokio::sync::RwLock<Option<Arc<dyn pond_core::models::ports::provider::LlmProvider>>>>,
-    pass_threshold: u8,
-    max_rounds: u32,
-}
-
-#[async_trait::async_trait]
-impl pond_core::models::ports::answer_reviewer::AnswerReviewer for GiapAnswerReviewer {
-    async fn review(
-        &self,
-        question: &str,
-        answer: &str,
-        tool_context: Option<&str>,
-    ) -> anyhow::Result<pond_core::models::ports::answer_reviewer::ReviewResult> {
-        use pond_core::models::domain::message::ChatMessage;
-        use pond_core::models::ports::answer_reviewer::{ReviewResult, ReviewVerdict};
-
-        let provider = {
-            let guard = self.live_provider.read().await;
-            match guard.as_ref() {
-                Some(p) => p.clone(),
-                None => return Err(anyhow::anyhow!("no LLM provider available for review")),
-            }
-        };
-
-        let mut current_answer = answer.to_string();
-        let mut rounds = 0u32;
-        let mut last_verdict: Option<ReviewVerdict> = None;
-
-        for _ in 0..self.max_rounds {
-            rounds += 1;
-
-            let review_input = if let Some(ctx) = tool_context {
-                format!(
-                    "QUESTION: {}\n\nCONTEXT PROVIDED TO THE ANSWERER:\n{}\n\nANSWER TO REVIEW:\n{}",
-                    question, ctx, current_answer
-                )
-            } else {
-                format!(
-                    "QUESTION: {}\n\nANSWER TO REVIEW:\n{}",
-                    question, current_answer
-                )
-            };
-
-            println!("[answer-reviewer] reviewing (round {})...", rounds);
-            let review_msg = vec![ChatMessage::user(review_input)];
-            let review_response = provider
-                .complete(pond_core::prompts::REVIEW_SYSTEM_PROMPT, review_msg)
-                .await?;
-
-            let verdict = parse_review_verdict(&review_response.content);
-            println!(
-                "[answer-reviewer] verdict: pass={}, score={}/5",
-                verdict.pass, verdict.score
-            );
-
-            if verdict.pass || verdict.score >= self.pass_threshold {
-                return Ok(ReviewResult {
-                    final_answer: current_answer,
-                    was_revised: last_verdict.is_some(),
-                    verdict,
-                    rounds,
-                });
-            }
-
-            println!("[answer-reviewer] critique: {}", verdict.critique);
-            let revision_input = format!(
-                "ORIGINAL QUESTION: {}\n\n\
-                YOUR PREVIOUS ANSWER:\n{}\n\n\
-                REVIEWER CRITIQUE:\n{}\n\n\
-                WHAT THE ANSWER SHOULD INCLUDE:\n- {}\n\n\
-                Please provide an improved, more thorough answer.",
-                question,
-                current_answer,
-                verdict.critique,
-                verdict.expectations.join("\n- ")
-            );
-
-            println!("[answer-reviewer] revising...");
-            let revision_msg = vec![ChatMessage::user(revision_input)];
-            let revision_response = provider
-                .complete(pond_core::prompts::REVISION_SYSTEM_PROMPT, revision_msg)
-                .await?;
-
-            // This bypasses the SSE ThoughtFilter, so strip reasoning tags here.
-            current_answer = strip_thinking_tags(&revision_response.content);
-            last_verdict = Some(verdict);
-        }
-
-        Ok(ReviewResult {
-            final_answer: current_answer,
-            was_revised: true,
-            verdict: last_verdict.unwrap_or(ReviewVerdict {
-                pass: true,
-                score: 3,
-                expectations: Vec::new(),
-                critique: String::new(),
-            }),
-            rounds,
-        })
-    }
-}
-
-fn strip_thinking_tags(raw: &str) -> String {
-    pond_core::models::services::thought_filter::strip_reasoning(raw)
-}
-
-/// Parses the verdict JSON; unparseable output passes, since review must never block the user.
-fn parse_review_verdict(text: &str) -> pond_core::models::ports::answer_reviewer::ReviewVerdict {
-    use pond_core::models::ports::answer_reviewer::ReviewVerdict;
-
-    let json_start = text.find('{');
-    let json_end = text.rfind('}');
-    if let (Some(start), Some(end)) = (json_start, json_end) {
-        if end > start {
-            if let Ok(verdict) = serde_json::from_str::<ReviewVerdict>(&text[start..=end]) {
-                return verdict;
-            }
-        }
-    }
-
-    println!(
-        "[answer-reviewer] WARNING: unparseable verdict, defaulting to pass: {:?}",
-        &text[..text.len().min(100)]
-    );
-    ReviewVerdict {
-        pass: true,
-        score: 3,
-        expectations: Vec::new(),
-        critique: String::new(),
-    }
-}
-
 fn has_display() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -7677,7 +7652,7 @@ async fn run_proactive_reviewer(
             // Every suggestion goes to the member's thread, with what Goose noticed and the
             // offer to do it.
             let posted = pond_core::shared::services::goose_thread::post(
-                Some(audience.profile_id()),
+                audience.profile_id(),
                 &proposal.summary(),
                 review::thread_offer(proposal),
             )
@@ -8693,7 +8668,7 @@ async fn notify_long_task_owner(
         pond_server::system_notices::long_task_notification(task, finished, body.clone());
     // The answer is kept in the owner's thread, and the notice opens it there.
     let posted = pond_core::shared::services::goose_thread::post(
-        Some(owner),
+        owner,
         &body,
         pond_core::user_data::domain::message_note::MessageNote::from_source(
             pond_core::user_data::domain::message_note::SourceKind::Task,
@@ -11451,7 +11426,7 @@ async fn run_agent_cmd(action: AgentAction) -> Result<()> {
                     warmup: false,
                     suggestion_context: None,
                     deep_research_task: None,
-                deep_research_clarify: None,
+                    deep_research_clarify: None,
                     interview: None,
                     device_place: None,
                     device_locked: false,

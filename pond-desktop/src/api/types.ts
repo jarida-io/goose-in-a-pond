@@ -2003,6 +2003,8 @@ export interface ActivitySummary {
   window: string;
   since: string;
   total: number;
+  /** True when the server stopped counting at its row cap, so `total` is a floor. */
+  truncated?: boolean;
   by_category: Record<string, number>;
 }
 
@@ -2682,7 +2684,8 @@ export interface IdeaCard {
 
 export interface IdeaCardSet {
   cards: IdeaCard[];
-  set: { state: IdeaCardSetState; made_at: string | null };
+  /** `ahead`, with `queued` only: how many of the Pond's jobs run before this set does. */
+  set: { state: IdeaCardSetState; made_at: string | null; ahead?: number };
 }
 
 export interface IdeaCardDone {

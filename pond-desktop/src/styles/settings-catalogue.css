@@ -90,13 +90,12 @@
   border-radius: var(--radius-pill);
   padding: var(--space-2) var(--space-4) var(--space-2) var(--space-8);
   width: 230px;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color 0.15s;
 }
 
 .scat__searchInput:focus {
   outline: none;
   border-color: var(--color-accent);
-  box-shadow: 0 0 0 3px var(--color-accent-soft);
 }
 
 /* ── posture card — the one bold moment ─────────────────────────────────── */
@@ -1323,4 +1322,18 @@ select.scat__field--text { width: 264px; }
 @container scat (max-width: 900px) {
   .scat__group { padding-left: var(--space-4); padding-right: var(--space-4); }
   .scat__row { gap: var(--space-4); }
+}
+
+/* Remote access, under Connections > Pairing: the provider choice, ngrok and the built-in network. */
+.scat__remote {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px 20px;
+  border-top: 1px solid var(--color-border);
+}
+
+.scat__remoteTitle {
+  margin: 0;
+  font-size: var(--text-md, 15px);
+  font-weight: var(--weight-semibold, 600);
 }

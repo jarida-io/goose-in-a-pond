@@ -494,6 +494,12 @@ fn replace_out_of_gpu_memory_report(session_id: &str, text: String, out_of_memor
 const EMPTY_TURN_STEER: &str = "(Your previous attempt produced only internal reasoning and no reply. \
 Do not reason further — either call the tool you already decided on, or write the answer directly.)";
 
+/// Appended after an attempt said it was about to act ("I'm searching the web, give me a moment")
+/// and ended the turn with no tool run, so nothing was ever done (`promised_action`).
+const PROMISE_STEER: &str = "(Your previous reply said you would look something up or do \
+something, but it called no tool, so nothing happened. Call the tool now, then answer. If no tool \
+can do it, say so plainly.)";
+
 /// Appended after an attempt wrote a tool call as text, which the engine cannot run.
 const TEXT_CALL_STEER: &str = "(Your previous attempt wrote a tool call as plain text, so it did \
 not run. Call the tool through the tool-call format, or write the answer directly.)";
@@ -1597,21 +1603,12 @@ impl GooseAdapter {
         }
     }
 
-    /// Whether the active model DECLARES vision, regardless of whether its encoder has downloaded.
-    /// Must not flip mid-session: the `<vision>` prompt section sits in the KV-cached prefix.
-    /// Mesh and mistral.rs never claim it: both would drop a picture silently.
     fn model_supports_vision(
         provider: &str,
         model: &str,
         data_dir: Option<&std::path::Path>,
     ) -> bool {
-        match provider {
-            "local" | "gguf" => crate::vision_encoder::declaration(data_dir, model).is_declared(),
-            "mesh" | "mistralrs" => false,
-            _ => pond_core::models::domain::model_capabilities::ModelCapabilities::name_implies_vision(
-                model,
-            ),
-        }
+        crate::model_traits::vision_declared(provider, model, data_dir)
     }
 
     /// Pure body of `AgentPort::vision_state`; `None` means unknown and callers fail open.
@@ -2127,41 +2124,13 @@ impl GooseAdapter {
                 "exported the global goose provider fallback"
             );
 
-            // Name heuristic first, then overridden from evidence (for a GGUF, the template and
-            // metadata `thinking_section_applies` reads) so this cache can't contradict the prompt.
-            let mut caps =
-                pond_core::models::domain::model_capabilities::ModelCapabilities::from_model_name(
-                    &settings.chat_model,
-                );
-            caps.vision = Self::model_supports_vision(
+            // From the evidence `thinking_section_applies` reads, so this cache can't contradict
+            // the prompt.
+            let caps = crate::model_traits::capabilities(
                 &settings.chat_provider,
                 &settings.chat_model,
                 self.data_dir.as_deref(),
             );
-            caps.thinking = crate::model_traits::model_reasons(
-                &settings.chat_provider,
-                &settings.chat_model,
-                self.data_dir.as_deref(),
-            );
-            caps.tool_calling = crate::model_traits::model_uses_native_tools(
-                &settings.chat_provider,
-                &settings.chat_model,
-                self.data_dir.as_deref(),
-            );
-            if matches!(settings.chat_provider.as_str(), "local" | "gguf")
-                && !pond_core::models::domain::litert::is_litert_model(&settings.chat_model)
-            {
-                // llama.cpp can GBNF-constrain any GGUF, quant tag in its name or not.
-                caps.structured_output = true;
-            }
-            if let Some(trained) = crate::model_traits::trained_context_window(
-                &settings.chat_provider,
-                &settings.chat_model,
-                self.data_dir.as_deref(),
-            ) {
-                // Upper bound only; `ContextGovernor` ranks a registry pin or engine cap above it.
-                caps.context_window_tokens = trained;
-            }
             tracing::debug!(
                 "[model-switch] capabilities: thinking={}, vision={}, context={}k",
                 caps.thinking,
@@ -2660,11 +2629,12 @@ impl GooseAdapter {
             return;
         }
         let (source, unheard) = strip_history_audio(source);
+        let (source, nudges) = strip_dangling_goal_nudge(source);
 
         let (_, window) = self.window_and_provider().await;
         // Tool-part messages are never rewritten: providers reject re-keyed tool responses.
         let (had, keep, dropped) = plan_image_cap(&source, window.tokens);
-        if dropped == 0 && redacted == 0 && unheard == 0 {
+        if dropped == 0 && redacted == 0 && unheard == 0 && nudges == 0 {
             return;
         }
 
@@ -4112,6 +4082,8 @@ impl GooseAdapter {
             // ── Repetition guard ─────────────────────────────────────────────
             // Outside `'attempts`: re-engaging is the same question, so no fresh budget.
             let mut goal_rechecks: u32 = 0;
+            // Any tool call this turn failed: the completeness check may still put that right.
+            let mut tool_failed = false;
             let mut picture_failure_reported = false;
             let mut tool_call_counts: HashMap<(String, u64), usize> = HashMap::new();
             // Set when a guard ends the turn; the turn is never re-engaged after it, and gets at
@@ -4159,6 +4131,11 @@ impl GooseAdapter {
                 let mut final_reply_next = false;
                 // Set when an attempt wrote a tool call as text, so the next is told how to call.
                 let mut wrote_text_call = false;
+                // Set when an attempt promised to act and ran no tool; at most once a turn.
+                let mut promised_without_call = false;
+                let mut promise_retried = false;
+                // The retry's reply follows the promise on screen and in speech, as its own paragraph.
+                let mut separate_retry = false;
                 // Why the final reply was asked for: `REASONED_WITHOUT_REPLY` or a `TurnStop`.
                 let mut final_reply_reason = REASONED_WITHOUT_REPLY;
                 'attempts: loop {
@@ -4167,6 +4144,8 @@ impl GooseAdapter {
                         turn_text.clone()
                     } else if std::mem::take(&mut wrote_text_call) {
                         format!("{turn_text}\n\n{TEXT_CALL_STEER}")
+                    } else if std::mem::take(&mut promised_without_call) {
+                        format!("{turn_text}\n\n{PROMISE_STEER}")
                     } else {
                         format!("{turn_text}\n\n{EMPTY_TURN_STEER}")
                     };
@@ -4194,6 +4173,8 @@ impl GooseAdapter {
                     };
                     // Text or a tool call — anything the user actually receives.
                     let mut produced_visible = false;
+                    // The reply text this attempt showed, for the promised-action check.
+                    let mut attempt_reply = String::new();
                     // Errored, not quiet: re-engaging an error only repeats it.
                     let mut stream_failed = false;
                     // What this attempt adds, so the final reply can tell reasoning from a reply.
@@ -4395,6 +4376,27 @@ impl GooseAdapter {
                                         goose::conversation::message::MessageContent::SystemNotification(n)
                                             if n.msg.starts_with(GOOSE_GOAL_NOTIFICATION_PREFIX) =>
                                         {
+                                            // Already answered and nothing failed: the check's
+                                            // round could only replace the shown answer, so it
+                                            // never runs. Cancelled here, before goose polls on
+                                            // to send its nudge to the model.
+                                            if !pond_core::models::domain::completeness_check::completeness_check_needed(
+                                                total_output_chars > chars_at_last_call,
+                                                tool_failed,
+                                            ) {
+                                                tracing::info!(
+                                                    target: "giap::trace",
+                                                    kind = "completeness_check_skipped",
+                                                    session_id = %session_id,
+                                                    reason = "answered",
+                                                );
+                                                agent_clone.set_session_goal(&turn_goose_sid, None).await;
+                                                engine_cancel.cancel();
+                                                drain_deadline = Some(
+                                                    tokio::time::Instant::now() + GUARD_DRAIN_TIMEOUT,
+                                                );
+                                                continue 'engine;
+                                            }
                                             // Re-armed check; genuine multi-tool turns emit none.
                                             completeness_checked = true;
                                             goal_rechecks += 1;
@@ -4497,6 +4499,7 @@ impl GooseAdapter {
                                                 failed = failed,
                                             );
                                             if failed {
+                                                tool_failed = true;
                                                 tracing::warn!(
                                                     tool = %tool_name,
                                                     tool_id = %tr.id,
@@ -4576,6 +4579,10 @@ impl GooseAdapter {
                                     produced_visible = true;
                                     emitted_text = true;
                                     total_output_chars += raw_text.len();
+                                    attempt_reply.push_str(&raw_text);
+                                    if std::mem::take(&mut separate_retry) {
+                                        yield Ok(AgentStreamEvent::Text { content: "\n\n".to_string() });
+                                    }
                                     yield Ok(AgentStreamEvent::Text { content: raw_text });
                                 }
                             }
@@ -4720,6 +4727,10 @@ impl GooseAdapter {
                         produced_visible = true;
                         emitted_text = true;
                         total_output_chars += tail.len();
+                        attempt_reply.push_str(&tail);
+                        if std::mem::take(&mut separate_retry) {
+                            yield Ok(AgentStreamEvent::Text { content: "\n\n".to_string() });
+                        }
                         yield Ok(AgentStreamEvent::Text { content: tail });
                     }
                     if reply_filter.scaffold_blocks() > 0 {
@@ -4901,6 +4912,34 @@ impl GooseAdapter {
                         );
                         final_reply_reason = REASONED_WITHOUT_REPLY;
                         final_reply_next = true;
+                        continue 'attempts;
+                    }
+                    // A reply that only promised to act, in a turn that ran no tool, is asked once
+                    // more, steered to make the call; what it already said stays on screen.
+                    if !final_attempt
+                        && !request.warmup
+                        && !promise_retried
+                        && tool_results_gathered == 0
+                        && attempt < MAX_EMPTY_TURN_REENGAGEMENTS
+                        && !crate::giap_registration::registered_extensions().is_empty()
+                        && !pond_core::mcp::domain::tool_group::no_tools_env_set()
+                        && pond_core::models::services::promised_action::promises_unrun_action(
+                            &attempt_reply,
+                        )
+                    {
+                        promise_retried = true;
+                        promised_without_call = true;
+                        separate_retry = true;
+                        attempt += 1;
+                        tracing::info!(
+                            target: "giap::trace",
+                            kind = "promised_action_retried",
+                            session_id = %session_id,
+                            goose_sid = %turn_goose_sid,
+                            reply_chars = attempt_reply.chars().count(),
+                            "the reply said it would act but the turn ran no tool; asking once \
+                             more, steered to call it",
+                        );
                         continue 'attempts;
                     }
                     if produced_visible {
@@ -5885,6 +5924,24 @@ fn attach_audio(
 
 /// A recording stored whole in `source`, as builds before `held_recordings` stored them, becomes
 /// a note: nothing holds it in memory, and it should not stay on disk.
+/// A completeness check skipped after goose queued its nudge leaves that nudge last in history,
+/// unanswered; the next turn's model would read it as an instruction ahead of the new message.
+fn strip_dangling_goal_nudge(mut source: Vec<Message>) -> (Vec<Message>, usize) {
+    let nudge = goose::agents::goal_nudge("");
+    let opening = nudge.split("\n\n").next().unwrap_or_default();
+    let dangling = source.last().is_some_and(|m| {
+        m.role == rmcp::model::Role::User
+            && !m.is_user_visible()
+            && m.as_concat_text().starts_with(opening)
+    });
+    if dangling {
+        source.pop();
+        (source, 1)
+    } else {
+        (source, 0)
+    }
+}
+
 fn strip_history_audio(source: Vec<Message>) -> (Vec<Message>, usize) {
     use crate::held_recordings::HELD_RECORDING_MIME;
     use goose::conversation::message::MessageContent as C;
@@ -6524,21 +6581,27 @@ mod tests {
 
     // ── thinking section stability ────────────────────────────────────────
 
-    /// Turns 1 and 2 must agree in "auto", or every session re-prefills on its second turn.
+    /// Every turn carries the thinking section, whatever the mode, model or agent, so turns 1
+    /// and 2 always agree and no session re-prefills on its second turn.
     #[test]
-    fn auto_thinking_is_decided_without_a_cache_that_fills_in_later() {
-        assert!(GooseAdapter::thinking_section_applies(
-            "auto",
-            "ollama",
-            "gemma-4-E2B-it",
-            None
-        ));
-        assert!(!GooseAdapter::thinking_section_applies(
-            "auto",
-            "ollama",
-            "llama-3.2-3b",
-            None
-        ));
+    fn every_turn_carries_the_thinking_section() {
+        use pond_core::shared::services::voice_agent::VoiceThinking;
+        for mode in ["auto", "on", "off"] {
+            for model in ["gemma-4-E2B-it", "llama-3.2-3b"] {
+                assert!(
+                    GooseAdapter::thinking_section_applies(mode, "ollama", model, None),
+                    "{model} in mode {mode}"
+                );
+            }
+        }
+        for voice in [VoiceThinking::Off, VoiceThinking::On, VoiceThinking::Auto] {
+            assert!(GooseAdapter::thinking_section_applies(
+                voice.mode("off"),
+                "ollama",
+                "gemma-4-E2B-it",
+                None,
+            ));
+        }
     }
 
     #[test]
@@ -6590,41 +6653,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn explicit_thinking_modes_ignore_the_model_and_voice_follows_its_agent() {
-        assert!(GooseAdapter::thinking_section_applies(
-            "on",
-            "ollama",
-            "llama-3.2-3b",
-            None
-        ));
-        assert!(!GooseAdapter::thinking_section_applies(
-            "off",
-            "ollama",
-            "gemma-4-E2B-it",
-            None
-        ));
-        // A spoken turn passes the Voice agent's mode, which follows the household's on auto.
-        use pond_core::shared::services::voice_agent::VoiceThinking;
-        for (voice, household, thinks) in [
-            (VoiceThinking::Off, "on", false),
-            (VoiceThinking::On, "off", true),
-            (VoiceThinking::Auto, "off", false),
-            (VoiceThinking::Auto, "on", true),
-        ] {
-            assert_eq!(
-                GooseAdapter::thinking_section_applies(
-                    voice.mode(household),
-                    "ollama",
-                    "gemma-4-E2B-it",
-                    None,
-                ),
-                thinks,
-                "{voice:?} over a household on {household}"
-            );
-        }
-    }
-
     // ── The structured reasoning channel ──────────────────────────────────
 
     /// The producer is the only gate: downstream forwards `Thinking` frames unconditionally.
@@ -6635,12 +6663,11 @@ mod tests {
                 !GooseAdapter::reasoning_frames_enabled(show_thinking, true),
                 "voice mode leaked reasoning with show_thinking={show_thinking}"
             );
+            assert!(
+                GooseAdapter::reasoning_frames_enabled(show_thinking, false),
+                "a typed turn shows its reasoning whatever show_thinking says"
+            );
         }
-        assert!(GooseAdapter::reasoning_frames_enabled(true, false));
-        assert!(
-            !GooseAdapter::reasoning_frames_enabled(false, false),
-            "a user who turned thinking off must not receive reasoning frames"
-        );
     }
 
     /// Serve mode hardcodes the instance flag to false, so the request flag is the only defence.
@@ -6662,16 +6689,6 @@ mod tests {
             "a text turn on a text process must not be treated as voice, or reasoning \
              is suppressed for everyone"
         );
-    }
-
-    /// A failed settings read falls back to `Settings::default()`, which must narrow.
-    #[test]
-    fn the_settings_default_emits_no_reasoning() {
-        let fallback = pond_core::user_data::domain::settings::Settings::default();
-        assert!(!GooseAdapter::reasoning_frames_enabled(
-            fallback.show_thinking,
-            false
-        ));
     }
 
     /// `as_concat_text()` drops `Thinking`, so reasoning needs its own lift.
@@ -6821,20 +6838,6 @@ mod tests {
             None,
             "reasoning was buffered with the display gate shut; on a voice turn \
              that is unspeakable text one flush away from the speaker"
-        );
-
-        let fallback = pond_core::user_data::domain::settings::Settings::default();
-        let emit = GooseAdapter::reasoning_frames_enabled(fallback.show_thinking, false);
-        let mut coalescer = ReasoningCoalescer::default();
-        coalescer.push(
-            &Message::assistant().with_thinking("something private", ""),
-            emit,
-        );
-        assert_eq!(
-            coalescer.flush(),
-            None,
-            "the settings-read fallback emitted reasoning; a scope-widening default \
-             is a bug"
         );
     }
 
@@ -7714,6 +7717,26 @@ mod tests {
             Some(answer),
             "the nudge no longer matches after a round trip through goose's session store",
         );
+    }
+
+    #[test]
+    fn a_skipped_checks_nudge_is_dropped_before_the_next_turn() {
+        let nudge = hidden(Message::user().with_text(goose::agents::goal_nudge(BRIEF)));
+        let answered = Message::assistant().with_text("It is sunny.");
+        let (kept, dropped) = strip_dangling_goal_nudge(vec![
+            Message::user().with_text(BRIEF),
+            answered.clone(),
+            nudge.clone(),
+        ]);
+        assert_eq!(dropped, 1);
+        assert_eq!(
+            kept.last().map(Message::as_concat_text),
+            Some(answered.as_concat_text())
+        );
+
+        let checked = vec![nudge, hidden(Message::assistant().with_text("Done."))];
+        let (kept, dropped) = strip_dangling_goal_nudge(checked.clone());
+        assert_eq!((kept.len(), dropped), (checked.len(), 0));
     }
 
     /// Same question two days running: yesterday's hidden reply must not answer today's turn.

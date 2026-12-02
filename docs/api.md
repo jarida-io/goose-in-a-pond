@@ -82,9 +82,11 @@ in the host's own browser.
 | Internal extension token | `Authorization: Bearer <token>` | A per-process value handed to extension subprocesses in `GIAP_INTERNAL_TOKEN` (`oauth_callback::internal_extension_token`). Accepted only by the routes that say so |
 | Session token as a query | `?token=<percent-encoded token>` | The session token again, for an `<img>` tag or MJPEG viewer that cannot set a header. Accepted only on `GET` camera snapshot, stream and event-snapshot routes (`QUERY_TOKEN_ROUTES`, `crates/pond-api/src/middleware/mod.rs`); every other route answers `401`. Any `token` parameter is written to the request log as `token=<redacted>` |
 
-`POND_DEV_ALLOW_LOOPBACK=1` is a development bypass: any loopback request (except on the
-development plaintext listener) skips the bearer check, and an empty `X-Pond-Host-Credential` is
-accepted. It is off unless set.
+`POND_DEV_ALLOW_LOOPBACK=1` is a development bypass: a loopback request (except on the
+development plaintext listener) that presents no valid token skips the bearer check, and an empty
+`X-Pond-Host-Credential` is accepted. Such a request names no device, so in a household of several
+members it acts as a guest; one that presents a valid token is authenticated as the device the
+token was issued to, which is how a test harness acts as a member. It is off unless set.
 
 The device behind a token comes only from the token (`Handshake::caller_for_token`), never from a
 request field. Handlers read it as a `Principal`/`ProvenDevice`.
@@ -690,7 +692,7 @@ carries `tls_spki_sha256`.
 | `POST /test/speak` | optional `{text}` | `{status, text, latency_ms}` |
 | `GET /dev/goose` | | `{goose_active, extension_count, extensions: [{name, kind, tools}], tool_count}`, or `{goose_active: false, message}` |
 | `PUT /location/device` | `{latitude, longitude, accuracy_m, name?, replace?}` | `{applied, reason?, name, latitude, longitude}`; `403 not_on_home_network`, `422 invalid_coordinates` or `too_imprecise` |
-| `GET /weather` | | `{enabled: false}` when switched off or with no location, else the current conditions and `forecast` |
+| `GET /weather` | | `{enabled: false}` when switched off or with no location, else the current conditions and `forecast`: the seven days after today, each `{d, i, t}` (short weekday, icon key, rounded high), fewer if the provider returns fewer |
 | `GET /usage/summary` | | `{total_prompt_tokens, total_completion_tokens, total_reasoning_tokens, counted_reasoning_turns, total_tokens, session_count, cloud_input_price_per_million, cloud_output_price_per_million}` |
 | `GET /lane` | | The lane's jobs: per job `title`, `enabled`, `since_last_run_secs`, `blocked_by`, refusal counters, plus `running` and `observed_secs_ago` |
 | `POST /lane/jobs/{job}/run` | | `{known, lane, job, woken, reason}`; `404` for no such job. The job still waits for the single slot |

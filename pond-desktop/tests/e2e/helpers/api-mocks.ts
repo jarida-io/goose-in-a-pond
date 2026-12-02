@@ -195,6 +195,14 @@ export async function mockAllApiRoutes(page: Page): Promise<void> {
   );
   await page.route("**/api/v1/agents/suggestions", (route) => route.fulfill({ json: [] }));
 
+  // The hub's own cards: no ideas, anchors or open questions, and no rooms, in the test pond.
+  await page.route("**/api/v1/me/idea-cards", (route) =>
+    route.fulfill({ json: { cards: [], set: { state: "none", made_at: null } } }),
+  );
+  await page.route("**/api/v1/me/anchors", (route) => route.fulfill({ json: { anchors: [] } }));
+  await page.route("**/api/v1/me/questions*", (route) => route.fulfill({ json: { batches: [] } }));
+  await page.route("**/api/v1/rooms", (route) => route.fulfill({ json: { rooms: [] } }));
+
   await page.route("**/api/v1/devices", (route) =>
     route.fulfill({
       json: {
@@ -204,11 +212,18 @@ export async function mockAllApiRoutes(page: Page): Promise<void> {
             name: "Driveway Light",
             device_type: "light",
             is_online: true,
-            room: "Outdoor",
+            room_id: "outdoor",
             capabilities: ["power"],
           },
         ],
       },
+    }),
+  );
+  // A device names its room by id; the hub reads the names here, and unmocked it reaches a port
+  // nothing listens on, which fails the clean-console assertions.
+  await page.route("**/api/v1/rooms", (route) =>
+    route.fulfill({
+      json: { rooms: [{ id: "outdoor", name: "Outdoor", created_at: "", guest_accessible: false }] },
     }),
   );
   // Read by the Devices tab on mount; off is a fresh Pond's default.
