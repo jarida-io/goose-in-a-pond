@@ -7723,10 +7723,16 @@ mod tests {
     fn a_skipped_checks_nudge_is_dropped_before_the_next_turn() {
         let nudge = hidden(Message::user().with_text(goose::agents::goal_nudge(BRIEF)));
         let answered = Message::assistant().with_text("It is sunny.");
-        let (kept, dropped) =
-            strip_dangling_goal_nudge(vec![Message::user().with_text(BRIEF), answered.clone(), nudge.clone()]);
+        let (kept, dropped) = strip_dangling_goal_nudge(vec![
+            Message::user().with_text(BRIEF),
+            answered.clone(),
+            nudge.clone(),
+        ]);
         assert_eq!(dropped, 1);
-        assert_eq!(kept.last().map(Message::as_concat_text), Some(answered.as_concat_text()));
+        assert_eq!(
+            kept.last().map(Message::as_concat_text),
+            Some(answered.as_concat_text())
+        );
 
         let checked = vec![nudge, hidden(Message::assistant().with_text("Done."))];
         let (kept, dropped) = strip_dangling_goal_nudge(checked.clone());

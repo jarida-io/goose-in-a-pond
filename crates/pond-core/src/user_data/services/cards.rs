@@ -849,8 +849,16 @@ pub async fn request_cards(
 pub fn jobs_ahead(open: &[EngineJob], waiting: &EngineJob) -> usize {
     // The order `engine::queue::run_order` takes them in: by class, a deadline nearest first.
     let place = |job: &EngineJob| {
-        let due = (job.class == JobClass::Deadline).then_some(job.due_at).flatten();
-        (job.class, due.is_none(), due, job.created_at, job.id.clone())
+        let due = (job.class == JobClass::Deadline)
+            .then_some(job.due_at)
+            .flatten();
+        (
+            job.class,
+            due.is_none(),
+            due,
+            job.created_at,
+            job.id.clone(),
+        )
     };
     open.iter()
         .filter(|job| job.id != waiting.id)

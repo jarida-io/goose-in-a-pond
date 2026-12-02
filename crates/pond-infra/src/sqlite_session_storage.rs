@@ -3385,7 +3385,10 @@ mod tests {
                     .unwrap()
             }
         };
-        (count("message_attachments").await, count("session_thinking").await)
+        (
+            count("message_attachments").await,
+            count("session_thinking").await,
+        )
     }
 
     async fn contents(s: &SqliteSessionStorage, session_id: &str) -> Vec<String> {

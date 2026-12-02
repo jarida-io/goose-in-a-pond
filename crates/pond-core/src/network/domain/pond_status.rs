@@ -620,7 +620,10 @@ mod tests {
             None,
             "a stop the coordinator heard announced is a restart, not a power cut"
         );
-        assert_eq!(announced.power_notice(true, None, start + NOTICE_WAIT), None);
+        assert_eq!(
+            announced.power_notice(true, None, start + NOTICE_WAIT),
+            None
+        );
 
         let mut clean = ReportSchedule::new(PreviousRun::from_marker(None, Some(BOOT_B)), start);
         assert_eq!(clean.power_notice(false, None, start + NOTICE_WAIT), None);

@@ -233,7 +233,10 @@ mod tests {
             args[2], "/home/nano/extensions/mine/server.py",
             "a path the root does not hold is the household's own"
         );
-        assert!(!anchor_asset_args(&mut args, root.path()), "settled once moved");
+        assert!(
+            !anchor_asset_args(&mut args, root.path()),
+            "settled once moved"
+        );
     }
 
     #[tokio::test]
