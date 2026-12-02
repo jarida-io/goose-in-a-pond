@@ -311,7 +311,7 @@ func TestAShortNetworkCutIsSeenFromTheNodeDropping(t *testing.T) {
 	retried.Network = &NetworkFacts{FailedAttempts: 2}
 	record = observe(record, true, retried, 1000+5*minute, &node)
 	o := record.LastOutage
-	if o == nil || o.Cause != CauseNetworkLoss || o.StartedAt != 1000 || o.EndedAt != 1000+5*minute {
+	if o == nil || o.Cause != CauseNetworkLoss || o.StartedAt != 1000+2*minute || o.EndedAt != 1000+5*minute {
 		t.Fatalf("the cut is kept: %+v", o)
 	}
 	if after := derive(record, true, &node, 1000+6*minute); after.State != StateBack {

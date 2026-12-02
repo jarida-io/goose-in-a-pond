@@ -215,7 +215,12 @@ func observe(previous pondRecord, known bool, report PondReport, now int64, node
 			if report.Run == previous.Run && sameBoot(previous.BootID, report.BootID) {
 				cause = CauseNetworkLoss
 			}
-			next.LastOutage = &Outage{Cause: cause, StartedAt: previous.LastSeen, EndedAt: now}
+			// The node's drop is when the cut began; the last report can be minutes before it.
+			started := previous.LastSeen
+			if dropped != 0 {
+				started = dropped
+			}
+			next.LastOutage = &Outage{Cause: cause, StartedAt: started, EndedAt: now}
 		}
 	}
 	return next
