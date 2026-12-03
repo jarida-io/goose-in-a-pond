@@ -19,7 +19,7 @@
     "@matter/protocol": "0.17.9",
     "@matter/types": "0.17.9",
     "tsx": "4.20.6",
-    "ws": "8.21.0",
+    "ws": "8.23.0",
     "find-yarn-workspace-root": "file:vendor/find-yarn-workspace-root"
   },
   "devDependencies": {
