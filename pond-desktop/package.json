@@ -36,11 +36,11 @@
     "@jarida/ink": "^1.1.0",
     "framer-motion": "^14.14.0",
     "i18next": "^27.1.1",
-    "lucide-react": "^1.81.0",
+    "lucide-react": "^1.87.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-i18next": "^18.0.1"
+    "react-i18next": "^18.0.3"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
