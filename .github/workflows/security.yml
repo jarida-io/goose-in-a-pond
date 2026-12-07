@@ -83,7 +83,7 @@ jobs:
 
       # Prebuilt binary — installs in seconds vs minutes for cargo install.
       - name: Install cargo-audit
-        uses: taiki-e/install-action@v2.90.6
+        uses: taiki-e/install-action@v2.90.13
         with:
           tool: cargo-audit
 
