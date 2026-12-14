@@ -291,4 +291,8 @@ Be respectful, inclusive and professional. Harassment, discrimination or abuse i
 
 ## Questions
 
-Open an issue or write to [info@jarida.io](mailto:info@jarida.io).
+Usage questions, ideas and show-and-tell for tools built from
+[`templates/extensions/`](../templates/extensions/) go in
+[Discussions](https://github.com/jarida-io/goose-in-a-pond/discussions) (the Q&A, Ideas and Show
+and tell categories). Open an issue only for a bug or a concrete change; write to
+[info@jarida.io](mailto:info@jarida.io) for anything private.

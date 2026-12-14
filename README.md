@@ -394,6 +394,9 @@ Contributions are welcome from Rust developers, embedded systems engineers, AI/M
 developers and technical writers. New here? The [quick start](./docs/QUICKSTART.md) gets you to a
 first checked change in about ten minutes. Read the [Contributing Guide](./docs/CONTRIBUTING.md), then:
 
+Questions, ideas and show-and-tell for tools you've built go in
+[Discussions](https://github.com/jarida-io/goose-in-a-pond/discussions), not an issue.
+
 1. Fork the repo and clone it with `--recursive`.
 2. Branch: `git checkout -b feat/your-feature`.
 3. Keep the hexagonal split: new capabilities go through a port in `pond-core`.

@@ -3,3 +3,6 @@ contact_links:
   - name: Report a security vulnerability
     url: https://github.com/jarida-io/goose-in-a-pond/security/policy
     about: Report privately, not in a public issue.
+  - name: Ask a question
+    url: https://github.com/jarida-io/goose-in-a-pond/discussions/categories/q-a
+    about: Usage questions and troubleshooting go in Discussions, not an issue.
