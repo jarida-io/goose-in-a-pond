@@ -1167,3 +1167,62 @@ async fn an_engine_jobs_task_keeps_its_place_in_the_line_and_is_not_listed() {
     );
     assert_eq!(view["queue"]["of"], 2);
 }
+
+/// An idea-engine job's long task saves the critic's machine reply, not a report for a person:
+/// its report and export are not found, as member task lists already leave it out.
+#[tokio::test]
+async fn an_idea_engine_task_has_no_report_to_read_or_export() {
+    use pond_core::shared::domain::long_task::{
+        Artifact, ArtifactKind, LongTask, LongTaskBudget, LongTaskParts,
+    };
+    use pond_core::user_data::domain::engine_job::new_engine_task_id;
+    use pond_core::user_data::domain::profile::ProfileScope;
+
+    let pond = pond(true, false).await;
+    let made = LongTask::start(
+        ProfileScope::Owner(pond.member.clone()),
+        Some(pond.member.clone()),
+        "Write idea cards for this member from what is known and found.",
+        None,
+        LongTaskBudget::new(6, None).unwrap(),
+        chrono::Utc::now(),
+    )
+    .unwrap();
+    let task = LongTask::from_parts(LongTaskParts {
+        id: new_engine_task_id(),
+        owner_profile_id: made.owner_profile_id().map(str::to_string),
+        scope: made.scope().clone(),
+        goal: made.goal().to_string(),
+        origin_session_id: None,
+        state: made.state(),
+        max_steps: made.budget().max_steps(),
+        deadline: made.budget().deadline(),
+        kind: made.kind(),
+        answer: made.answer(),
+        created_at: made.created_at(),
+        updated_at: made.updated_at(),
+        finished_at: made.finished_at(),
+    })
+    .unwrap();
+    pond.tasks.create_task(&task).await.unwrap();
+    let draft = Artifact::new(
+        task.id(),
+        None,
+        ArtifactKind::Draft,
+        "Result",
+        "Idea cards",
+        r#"{"cards": [{"kind": "next_step", "title": "Advance Rust knowledge"}]}"#.to_string(),
+        chrono::Utc::now(),
+    )
+    .unwrap();
+    pond.tasks.insert_artifact(&draft).await.unwrap();
+
+    for uri in [
+        format!("/api/v1/long-tasks/{}/report", task.id()),
+        format!("/api/v1/long-tasks/{}/export?format=markdown", task.id()),
+    ] {
+        let (status, _, _, body) = fetch(&pond, &uri).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}: {body}");
+        assert!(!body.contains("cards"), "{uri} leaked the draft: {body}");
+    }
+}

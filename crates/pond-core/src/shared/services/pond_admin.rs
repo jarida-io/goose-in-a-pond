@@ -16,6 +16,7 @@ use crate::shared::domain::pond_admin::{
 use crate::shared::ports::long_task::{LongTaskOwnerFilter, LongTaskRepository};
 use crate::shared::ports::pond_admin::PondAdministrator;
 use crate::shared::services::long_task_queue::reaches;
+use crate::user_data::domain::engine_job::is_engine_task;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DirectoryListing {
@@ -31,7 +32,9 @@ pub struct HealthReport {
 }
 
 /// A task as the administrator sees it. Another member's words stay theirs: `goal` and every
-/// artifact `title` are `None`, as the run queue shows them.
+/// artifact `title` are `None`, as the run queue shows them. `has_report` is false for an
+/// idea-engine job: what it saves is the critic's machine reply, not a report for a person, so
+/// the task is listed only to be deleted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AdminTask {
     pub id: String,
@@ -157,7 +160,7 @@ impl PondAdminService {
                 kind: task.kind(),
                 created_at: task.created_at(),
                 finished_at: task.finished_at(),
-                has_report: !artifacts.is_empty(),
+                has_report: !artifacts.is_empty() && !is_engine_task(task.id()),
                 artifacts: artifacts
                     .into_iter()
                     .map(|a| AdminArtifact {
@@ -246,10 +249,11 @@ impl PondAdminService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::domain::long_task::{Artifact, LongTask, LongTaskBudget};
+    use crate::shared::domain::long_task::{Artifact, LongTask, LongTaskBudget, LongTaskParts};
     use crate::shared::domain::pond_admin::{CheckStatus, Protection};
     use crate::shared::mocks::mock_long_task::MockLongTaskRepository;
     use crate::shared::mocks::mock_pond_admin::MockPondAdministrator;
+    use crate::user_data::domain::engine_job::ENGINE_TASK_PREFIX;
     use crate::user_data::domain::profile::ProfileScope;
 
     fn service(
@@ -460,6 +464,38 @@ mod tests {
         .unwrap();
         tasks.insert_artifact(&artifact).await.unwrap();
         artifact.id().to_string()
+    }
+
+    #[tokio::test]
+    async fn an_idea_engine_task_is_listed_to_delete_but_has_no_report() {
+        let (_, tasks, admin) = service(MockPondAdministrator::new());
+        let made = task(Some("jerry"), "Write idea cards for this member.");
+        let engine = LongTask::from_parts(LongTaskParts {
+            id: format!("{ENGINE_TASK_PREFIX}cards"),
+            owner_profile_id: made.owner_profile_id().map(str::to_string),
+            scope: made.scope().clone(),
+            goal: made.goal().to_string(),
+            origin_session_id: None,
+            state: made.state(),
+            max_steps: made.budget().max_steps(),
+            deadline: made.budget().deadline(),
+            kind: made.kind(),
+            answer: made.answer(),
+            created_at: made.created_at(),
+            updated_at: made.updated_at(),
+            finished_at: made.finished_at(),
+        })
+        .unwrap();
+        tasks.create_task(&engine).await.unwrap();
+        with_artifact(&tasks, &engine, "Draft").await;
+        let listed = admin.tasks("jerry").await.unwrap();
+        let found = listed.iter().find(|t| t.id == engine.id()).unwrap();
+        assert!(!found.has_report, "its draft is machine output");
+        assert_eq!(
+            found.artifacts.len(),
+            1,
+            "it is still listed, so it can be deleted"
+        );
     }
 
     #[tokio::test]
