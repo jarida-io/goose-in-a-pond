@@ -5,8 +5,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use pond_core::network::services::factory_reset::{FactoryResetProgress, FactoryResetStep};
 
+type RunningObserver = Box<dyn Fn(bool) + Send + Sync>;
+
 #[derive(Default)]
-pub struct InMemoryFactoryResetProgress(Mutex<State>);
+pub struct InMemoryFactoryResetProgress {
+    state: Mutex<State>,
+    on_running: Option<RunningObserver>,
+}
 
 #[derive(Default)]
 struct State {
@@ -19,8 +24,20 @@ impl InMemoryFactoryResetProgress {
         Self::default()
     }
 
+    /// Told `true` when a reset takes the slot and `false` when it frees it, such as the light ring.
+    pub fn on_running(mut self, observer: impl Fn(bool) + Send + Sync + 'static) -> Self {
+        self.on_running = Some(Box::new(observer));
+        self
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn notify(&self, running: bool) {
+        if let Some(observer) = &self.on_running {
+            observer(running);
+        }
     }
 
     /// Takes the one reset slot, or `None` while another reset holds it. The slot frees when the
@@ -34,6 +51,8 @@ impl InMemoryFactoryResetProgress {
             running: true,
             step: None,
         };
+        drop(state);
+        self.notify(true);
         Some(FactoryResetRun(self.clone()))
     }
 
@@ -62,12 +81,26 @@ pub struct FactoryResetRun(Arc<InMemoryFactoryResetProgress>);
 impl Drop for FactoryResetRun {
     fn drop(&mut self) {
         *self.0.state() = State::default();
+        self.0.notify(false);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_observer_hears_a_reset_start_and_end() {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let log = heard.clone();
+        let progress = Arc::new(
+            InMemoryFactoryResetProgress::new().on_running(move |r| log.lock().unwrap().push(r)),
+        );
+        let run = progress.begin().unwrap();
+        assert!(progress.begin().is_none());
+        drop(run);
+        assert_eq!(*heard.lock().unwrap(), vec![true, false]);
+    }
 
     #[test]
     fn one_reset_at_a_time_and_its_step_lasts_only_while_it_runs() {

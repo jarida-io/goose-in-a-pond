@@ -4883,9 +4883,13 @@ async fn run_server(
         notification_history: Some(notification_history.clone()),
         notification_sender: Some(notification_sender.clone()),
         member_notifier: Some(member_notifier.clone()),
-        factory_reset_progress: Some(Arc::new(
-            pond_infra::factory_reset_progress::InMemoryFactoryResetProgress::new(),
-        )),
+        factory_reset_progress: Some(Arc::new({
+            let progress = pond_infra::factory_reset_progress::InMemoryFactoryResetProgress::new();
+            match light_ring.clone() {
+                Some(ring) => progress.on_running(move |running| ring.resetting(running)),
+                None => progress,
+            }
+        })),
         telemetry,
         context_monitor: Arc::new(
             pond_core::models::services::context_monitor::ContextMonitor::new(),
