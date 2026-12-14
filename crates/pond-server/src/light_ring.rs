@@ -190,26 +190,15 @@ impl CodeAnnouncer for RingCodeAnnouncer {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use pond_core::network::domain::light_ring::RingState;
     use pond_core::network::mocks::mock_code_announcer::MockCodeAnnouncer;
+    use pond_core::network::mocks::mock_light_ring::MockLightRing;
     use pond_core::network::mocks::mock_wifi_station::MockWifiStation;
-    use pond_core::network::ports::light_ring::LightRing;
 
     use super::*;
 
-    #[derive(Default)]
-    struct Recording(Mutex<Vec<RingState>>);
-
-    impl LightRing for Recording {
-        fn show(&self, state: RingState) {
-            self.0.lock().unwrap().push(state);
-        }
-    }
-
-    fn ring() -> (Arc<Recording>, Arc<LightRingStatus>) {
-        let ring = Arc::new(Recording::default());
+    fn ring() -> (Arc<MockLightRing>, Arc<LightRingStatus>) {
+        let ring = Arc::new(MockLightRing::new());
         (ring.clone(), LightRingStatus::new(ring))
     }
 
@@ -232,7 +221,7 @@ mod tests {
         assert!(announcer.is_available().await);
         announcer.announce_code("482913").await.unwrap();
         assert_eq!(
-            *shown.0.lock().unwrap(),
+            shown.shown(),
             vec![RingState::PairingCode {
                 digits: "482913".into()
             }]
@@ -244,7 +233,7 @@ mod tests {
         let (shown, ring) = ring();
         let station = RingWifiStation::wrap(Arc::new(MockWifiStation::new()), Some(&ring));
         let _ = station.join("Home", None, false).await;
-        let shown = shown.0.lock().unwrap();
+        let shown = shown.shown();
         assert_eq!(shown[0], RingState::JoiningWifi);
         assert!(matches!(shown[1], RingState::Ready | RingState::Off));
     }

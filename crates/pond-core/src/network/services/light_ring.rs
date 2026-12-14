@@ -156,18 +156,10 @@ impl LightRingStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::mocks::mock_light_ring::MockLightRing;
 
-    #[derive(Default)]
-    struct Recording(Mutex<Vec<RingState>>);
-
-    impl LightRing for Recording {
-        fn show(&self, state: RingState) {
-            self.0.lock().unwrap().push(state);
-        }
-    }
-
-    fn ring() -> (Arc<Recording>, Arc<LightRingStatus>) {
-        let ring = Arc::new(Recording::default());
+    fn ring() -> (Arc<MockLightRing>, Arc<LightRingStatus>) {
+        let ring = Arc::new(MockLightRing::new());
         (ring.clone(), LightRingStatus::new(ring))
     }
 
@@ -181,7 +173,7 @@ mod tests {
     fn a_pond_that_starts_set_up_stays_dark() {
         let (ring, status) = ring();
         status.setup_open(false);
-        assert_eq!(*ring.0.lock().unwrap(), vec![RingState::Off]);
+        assert_eq!(ring.shown(), vec![RingState::Off]);
     }
 
     #[test]
@@ -193,7 +185,7 @@ mod tests {
         status.joining_ended(true);
         status.setup_open(false);
         assert_eq!(
-            *ring.0.lock().unwrap(),
+            ring.shown(),
             vec![
                 RingState::WaitingForSetup,
                 code("482913"),
@@ -210,7 +202,7 @@ mod tests {
         status.joining_started();
         status.joining_ended(false);
         assert_eq!(status.current(), RingState::WaitingForSetup);
-        assert_eq!(ring.0.lock().unwrap().len(), 3);
+        assert_eq!(ring.shown().len(), 3);
     }
 
     #[test]
@@ -251,7 +243,7 @@ mod tests {
         let (ring, status) = ring();
         status.setup_open(true);
         status.setup_open(true);
-        assert_eq!(ring.0.lock().unwrap().len(), 1);
+        assert_eq!(ring.shown().len(), 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -261,6 +253,6 @@ mod tests {
         status.show_code("482913");
         tokio::time::sleep(CODE_SHOWN_FOR + Duration::from_secs(1)).await;
         tokio::task::yield_now().await;
-        assert_eq!(ring.0.lock().unwrap().last(), Some(&RingState::Off));
+        assert_eq!(ring.shown().last(), Some(&RingState::Off));
     }
 }
