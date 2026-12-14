@@ -115,7 +115,7 @@ FAST="-p pond-voice -p pond-audio -p pond-audio-out -p pond-adapters-audio-devic
   -p pond-adapters-vision \
   -p pond-adapters-weather -p pond-adapters-uber -p pond-adapters-caldav -p pond-adapters-imap \
   -p pond-adapters-mcp-memory -p pond-mesh-protocol -p pond-mcp-server -p pond-hf-cache \
-  -p pond-net -p pond-connect"
+  -p pond-net -p pond-connect -p pond-adapters-light-ring"
 cargo clippy --locked $FAST -p pond-adapters-mistralrs
 cargo test   --locked $FAST
 

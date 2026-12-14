@@ -40,6 +40,8 @@ members = [
     # Moves the ONNX adapters' sessions to the Jetson's GPU when the runtime has TensorRT.
     "crates/pond-onnx-accel",
     "crates/pond-adapters-silero",
+    # The light ring: setup, pairing and Wi-Fi states, drawn on its own thread.
+    "crates/pond-adapters-light-ring",
     "crates/pond-adapters-weather",
     "crates/pond-adapters-uber",
     "crates/pond-adapters-mcp-memory",
@@ -264,6 +266,7 @@ pond-adapters-matter           = { path = "crates/pond-adapters-matter" }
 pond-adapters-vision           = { path = "crates/pond-adapters-vision" }
 pond-adapters-vision-onnx      = { path = "crates/pond-adapters-vision-onnx" }
 pond-adapters-silero           = { path = "crates/pond-adapters-silero" }
+pond-adapters-light-ring       = { path = "crates/pond-adapters-light-ring" }
 pond-adapters-caldav           = { path = "crates/pond-adapters-caldav" }
 pond-adapters-imap             = { path = "crates/pond-adapters-imap" }
 pond-adapters-weather          = { path = "crates/pond-adapters-weather" }
