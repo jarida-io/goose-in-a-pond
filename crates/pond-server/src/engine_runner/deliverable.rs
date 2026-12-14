@@ -29,7 +29,7 @@ use pond_core::user_data::services::engine::revise::{
     build_revise_message, clean_revision, REVISE_SYSTEM,
 };
 use pond_core::user_data::services::engine::settle::{
-    draft_from_result, job_outcome_line, split_changed,
+    document_of, draft_from_result, job_outcome_line, split_changed,
 };
 use pond_core::user_data::services::engine::steps::{draft_artifact, latest_draft_step};
 use pond_core::user_data::services::engine::tick::RETRY_AFTER;
@@ -298,7 +298,7 @@ fn as_notes(notes: &[(String, String)]) -> Vec<SourceNote<'_>> {
 pub(super) async fn critic(ctx: &StepCtx<'_>) -> Result<Saved, ModelStop> {
     let (anchor, deliverable) = subject(ctx.deps, ctx.job).await.map_err(failed)?;
     let member = anchor.profile_id.as_str();
-    let (_, draft) = ctx.draft().await?;
+    let draft = document_of(&ctx.draft().await?.1);
     let brief = ctx.brief().await?;
     let hits = recalled(ctx.deps, member, &anchor.title).await;
     let sheet = sheet_of(ctx.deps, member).await.map_err(failed)?;
@@ -345,6 +345,7 @@ pub(super) async fn critic(ctx: &StepCtx<'_>) -> Result<Saved, ModelStop> {
 /// The correction of a failed draft: a usable one takes the place of the task's Result.
 pub(super) async fn revise(ctx: &StepCtx<'_>) -> Result<Saved, ModelStop> {
     let (held, draft) = ctx.draft().await?;
+    let draft = document_of(&draft);
     let verdict = parse_verdict(&ctx.verdict().await?);
     let brief = ctx.brief().await?;
     let window = window_chars();
@@ -470,7 +471,7 @@ async fn settle(
 ) -> anyhow::Result<()> {
     let shown = matches!(state, JobState::Passed | JobState::Unsure);
     let body = match draft_artifact(steps, artifacts).filter(|_| shown) {
-        Some(found) => Some(body_of(deps, task, found).await?),
+        Some(found) => Some(document_of(&body_of(deps, task, found).await?)),
         None => None,
     };
     let (Some(body), Ok((anchor, mut deliverable))) = (body, subject(deps, job).await) else {
