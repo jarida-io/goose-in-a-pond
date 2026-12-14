@@ -216,7 +216,8 @@ jobs:
             -p pond-adapters-mistralrs \
             -p pond-hf-cache \
             -p pond-net \
-            -p pond-connect
+            -p pond-connect \
+            -p pond-adapters-light-ring
 
       # --ignored is NOT passed so the 28 live-hardware tests are skipped.
       - name: cargo test (fast crates)
@@ -246,7 +247,8 @@ jobs:
             -p pond-mcp-server \
             -p pond-hf-cache \
             -p pond-net \
-            -p pond-connect
+            -p pond-connect \
+            -p pond-adapters-light-ring
 
       # Gate the PRODUCTION binary's compilation (pulls the Goose submodule); slow on a cold cache.
       # `--all-targets` is load-bearing: without a target selector cargo builds lib + bins ONLY, so
