@@ -60,6 +60,7 @@ Release builds add features on top of the default (which includes `mesh`): the J
 | `pond-adapters-whisper` | In-process ASR with `whisper-rs`: `WhisperRsInput` (voice input) and `WhisperKeywordDetector` (wake word) | live |
 | `pond-adapters-kokoro` | Kokoro-82M TTS (`KokoroOutput`) via `ort`; the only TTS engine | live |
 | `pond-adapters-silero` | Silero VAD (ONNX) as a `SpeechDetector` for end of speech; `vad_backend = "rms"` falls back to the energy gate | live |
+| `pond-adapters-light-ring` | The light ring's states drawn on APA102 or WS2812 over SPI, a microcontroller over serial, or a log (`POND_LIGHT_RING`, [pond-light-ring.md](pond-light-ring.md)) | live |
 | `pond-ear` | Std-only wake word, voice activity, Voice Match and echo cancellation on one front end, with its own `pond-ear` binary. See [pond-ear.md](../developer/pond-ear.md) | standalone (no crate depends on it) |
 
 ### Devices, sensing and context sources

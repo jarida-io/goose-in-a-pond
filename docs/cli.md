@@ -461,3 +461,4 @@ Development and test knobs; a normal install sets none of them.
 | `GIAP_LLAMAFILE_PORT` | Port of the llamafile or llama-server subprocess (default 8080) |
 | `POND_CREDENTIALS_URL` | The credentials service for Uber and Apple Music sign-in; `off` turns it off |
 | `GIAP_RIDE_POLL_SECS` | How often a ride under way is read (default 15, at least 5) |
+| `POND_LIGHT_RING` | The pond's light ring: `apa102`, `ws2812` (SPI, `/dev/spidev0.0` unless `:device` follows), `serial:/dev/ttyACM0`, `log` or unset for none. `POND_LIGHT_RING_LEDS` (default 12) and `POND_LIGHT_RING_BRIGHTNESS` (1 to 255, default 64). See [pond-light-ring.md](architecture/pond-light-ring.md) |
