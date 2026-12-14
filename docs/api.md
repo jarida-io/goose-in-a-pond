@@ -1400,7 +1400,7 @@ exist. At most 500 ids per request (`400` beyond); `403`, `500` and `503` as abo
 `CameraEvent` is `{id, camera_id, event_type, confidence, snapshot_path, snapshot_url, metadata,
 acknowledged, created_at}`. `snapshot_url` is `/api/v1/camera/events/{id}/snapshot`, or null when
 the event has no snapshot. `metadata` is an object or null; pond vision events carry
-`{changed_fraction?, source, face_detected, face_unknown, track_id?, identified_profile?,
+`{changed_fraction?, source, face_detected, face_unknown, track_id?, parcel_id?, identified_profile?,
 identified_name?, face_confidence?, face_bbox?, face_landmarks?}`. With the YOLOX detector the pond
 follows people instead of sampling motion: it looks five times a second while anyone is in view or
 for 5 s after any change of 2% of the picture (or `vision_motion_threshold`, if lower), and each
@@ -1408,8 +1408,24 @@ person seen on two looks running becomes a track. A track raises one
 `person` event when it starts and one more when its face is first recognised (faces are tried once
 a second, five times at most); both carry its `track_id`, and `changed_fraction` only when the
 frame also moved. A person unseen for 3 s is gone, so coming back is a new track. While anyone is
-followed no other motion event is raised; otherwise motion is named by the same look (`pet`,
-`package`, else `motion`) under the cooldown.
+followed no other motion event is raised; otherwise motion is named by the same look (`pet`, else
+`motion`) under the cooldown.
+
+Motion is never named `package`. The detector's package label is a proxy (COCO has no parcel
+class; backpacks, handbags and suitcases stand in), so one look cannot tell a parcel left on the
+step from a bag carried past. Package boxes are followed instead, and one raises a single
+`package` event (with its `parcel_id`) once all of these hold:
+
+- it has kept its place for 20 s
+- no person's box covers it
+- a person was in view within 10 s before it appeared, or while it waited
+
+A parcel hidden for up to 5 s keeps its wait. A counted parcel unseen for 60 s raises
+`package_removed`, which an event-type filter keeps wherever `package` is enabled. While a parcel
+waits, the detector looks once a second; while a counted one sits there, every 10 s. The rules live
+in `crates/pond-adapters-vision/src/parcel.rs`. To judge a change to them on recorded doorstep
+clips, run `cargo run --release -p pond-adapters-vision-onnx --example vision_eval -- --manifest
+<clips.json> --model <yolox_nano.onnx>`; the example's header documents the manifest.
 
 With `cameras_enabled` off, the snapshot, stream, event-snapshot and SSE routes and
 `POST /faces/register-from-camera` answer `403 {"error", "reason": "cameras_disabled"}`, read from

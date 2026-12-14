@@ -10,6 +10,7 @@ mod jpeg_decode;
 mod jpeg_stream;
 mod live_feed;
 mod motion;
+mod parcel;
 mod pipeline;
 mod process;
 mod snapshot;

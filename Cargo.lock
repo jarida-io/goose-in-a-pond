@@ -11911,8 +11911,11 @@ dependencies = [
  "image 0.25.10",
  "ndarray",
  "ort",
+ "pond-adapters-vision",
  "pond-core",
  "pond-onnx-accel",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
 ]

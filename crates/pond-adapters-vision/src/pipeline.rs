@@ -22,6 +22,7 @@ use crate::annotate::FrameAnnotation;
 use crate::jpeg_decode::{decode_rgb, LumaDecoder};
 use crate::live_feed::LiveCameraRegistry;
 use crate::motion::{MotionConfig, MotionDetector};
+use crate::parcel::{ParcelChange, ParcelWatch};
 use crate::tracker::{PersonTracker, Track, TrackChange};
 
 #[derive(Debug, Clone)]
@@ -175,19 +176,26 @@ fn detector_picture(
         .or_else(|| jpeg.and_then(|bytes| decode_rgb(bytes, captured_at).ok()))
 }
 
-/// The best label above `floor` among `objects`, the way events name what moved.
+/// The best label above `floor` among `objects`, the way events name what moved. Never
+/// `package`: one look cannot tell a parcel left from a bag carried past, so only the
+/// [`ParcelWatch`] raises that event.
 fn best_label(objects: &[DetectedObject], floor: f64) -> Option<(String, f64)> {
     objects
         .iter()
-        .filter(|o| o.confidence >= floor)
+        .filter(|o| o.confidence >= floor && o.label != PACKAGE)
         .max_by(|a, b| a.confidence.total_cmp(&b.confidence))
         .map(|o| (o.label.clone(), o.confidence))
 }
+
+/// The detector's label for a parcel candidate, and the events the [`ParcelWatch`] raises.
+const PACKAGE: &str = "package";
+const PACKAGE_REMOVED: &str = "package_removed";
 
 /// Who the detector is following, and when it last looked.
 #[derive(Default)]
 struct PeopleWatch {
     tracker: PersonTracker,
+    parcels: ParcelWatch,
     last_check: Option<Instant>,
     moved_at: Option<Instant>,
     /// The most that changed since the detector last looked, for the motion event it may name.
@@ -214,12 +222,14 @@ impl PeopleWatch {
         );
     }
 
-    /// Look while someone is followed or something moved lately, at the detector's rate.
+    /// Look while someone is followed, something moved lately, or a parcel is being watched,
+    /// at the detector's rate.
     fn due(&self, now: Instant, picture_attached: bool) -> bool {
         let looking = self.tracker.following()
             || self
                 .moved_at
-                .is_some_and(|at| now.duration_since(at) < LOOK_AFTER_MOTION);
+                .is_some_and(|at| now.duration_since(at) < LOOK_AFTER_MOTION)
+            || self.parcels.wants_look(self.last_check, now);
         let paced = if self.paced_by_capture {
             picture_attached
         } else {
@@ -254,6 +264,7 @@ struct Draft<'a> {
     classify_ms: u64,
     face_ms: u64,
     track: Option<u64>,
+    parcel: Option<u64>,
 }
 
 /// Annotate the live view, filter, snapshot, persist and publish; whether the event was recorded.
@@ -325,6 +336,9 @@ async fn record(
     }
     if let Some(track) = draft.track {
         metadata["track_id"] = serde_json::json!(track);
+    }
+    if let Some(parcel) = draft.parcel {
+        metadata["parcel_id"] = serde_json::json!(parcel);
     }
     if let Some(ref pid) = face.profile {
         metadata["identified_profile"] = serde_json::json!(pid);
@@ -536,6 +550,39 @@ pub async fn run_vision_pipeline(
                             }
                         }
                     }
+                    let candidates: Vec<_> = objects
+                        .iter()
+                        .filter(|o| o.label == PACKAGE && o.confidence >= min_classifier_conf)
+                        .map(|o| (o.bbox, o.confidence))
+                        .collect();
+                    let person_boxes: Vec<_> = persons.iter().map(|(bbox, _)| *bbox).collect();
+                    for change in people.parcels.update(&candidates, &person_boxes, now) {
+                        let (event_type, confidence, parcel) = match change {
+                            ParcelChange::Left { id, confidence, .. } => {
+                                tracing::info!(camera = %cfg.camera_id, parcel = id, confidence, "parcel left in view");
+                                (PACKAGE, Some(confidence), id)
+                            }
+                            ParcelChange::Removed { id } => {
+                                tracing::info!(camera = %cfg.camera_id, parcel = id, "parcel taken from view");
+                                (PACKAGE_REMOVED, None, id)
+                            }
+                        };
+                        let draft = Draft {
+                            event_type: event_type.to_string(),
+                            confidence,
+                            changed_fraction: observed,
+                            face: FaceOutcome::default(),
+                            jpeg: jpeg_bytes,
+                            captured_at,
+                            classify_ms: detect_ms,
+                            face_ms: 0,
+                            track: None,
+                            parcel: Some(parcel),
+                        };
+                        if record(draft, storage.as_ref(), bus.as_ref(), registry, &cfg).await {
+                            last_event = Some(Instant::now());
+                        }
+                    }
                 }
 
                 // Each person: one event when they appear, another once their face is known.
@@ -600,6 +647,7 @@ pub async fn run_vision_pipeline(
                         classify_ms: detect_ms,
                         face_ms,
                         track: Some(id),
+                        parcel: None,
                     };
                     if record(draft, storage.as_ref(), bus.as_ref(), registry, &cfg).await {
                         last_event = Some(Instant::now());
@@ -698,6 +746,7 @@ pub async fn run_vision_pipeline(
             classify_ms,
             face_ms,
             track: None,
+            parcel: None,
         };
         if record(draft, storage.as_ref(), bus.as_ref(), registry, &cfg).await {
             last_event = Some(Instant::now());
@@ -1847,6 +1896,18 @@ mod tests {
             0,
             "no second model run to name it"
         );
+    }
+
+    #[tokio::test]
+    async fn a_bag_seen_on_one_look_is_motion_never_a_package() {
+        // The detector's `package` is a backpack, handbag or suitcase; on one look it may be
+        // carried past, so only a parcel that stays is announced.
+        let locator = Locator::seeing(&[("package", 0.9)]);
+        let events = follow(HardwareFrames::someone_arrives(1), locator, None).await;
+
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].0.event_type, "motion");
+        assert!(events[0].1.get("parcel_id").is_none());
     }
 
     #[tokio::test]
