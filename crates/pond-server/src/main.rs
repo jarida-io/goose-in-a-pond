@@ -4673,6 +4673,9 @@ async fn run_server(
     // The voice when one is installed, else the bundled clips; built before `tts` moves below.
     let announcer: Arc<dyn pond_core::network::ports::code_announcer::CodeAnnouncer> =
         Arc::new(spoken_code::SpeakerCodeAnnouncer::new(tts.clone()));
+    let light_ring = pond_server::light_ring::from_env();
+    let announcer =
+        pond_server::light_ring::RingCodeAnnouncer::wrap(announcer, light_ring.as_ref());
     let spoken_codes = Arc::new(pond_api::spoken_code::SpokenCodes::new(Some(announcer)));
 
     // My Pond: the admin card unlocks it per device; the host adapter does the work.
@@ -4704,7 +4707,10 @@ async fn run_server(
     // one over HTTPS never run at once. Built here, ahead of its other two uses below, so a
     // factory reset's Wi-Fi forget goes through the same shared instance rather than a second
     // one with its own exclusion lock.
-    let wifi_station = pond_connect::wifi::platform();
+    let wifi_station = pond_server::light_ring::RingWifiStation::wrap(
+        pond_connect::wifi::platform(),
+        light_ring.as_ref(),
+    );
     let data_wipe: Option<
         Arc<dyn pond_core::network::ports::personal_data_wipe::PersonalDataWipe>,
     > = Some(Arc::new(
@@ -5213,7 +5219,10 @@ async fn run_server(
                 hostname: pairing_hostname.clone(),
             },
             setup_claims.clone(),
-            pond_connect::ble::platform(),
+            pond_server::light_ring::RingPeripheral::wrap(
+                pond_connect::ble::platform(),
+                light_ring.as_ref(),
+            ),
             wifi_station,
         )),
         None => {

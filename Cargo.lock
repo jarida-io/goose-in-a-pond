@@ -12344,6 +12344,7 @@ dependencies = [
  "pond-adapters-goose",
  "pond-adapters-imap",
  "pond-adapters-kokoro",
+ "pond-adapters-light-ring",
  "pond-adapters-lightning",
  "pond-adapters-llamafile",
  "pond-adapters-local-inference",
