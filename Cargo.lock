@@ -11704,6 +11704,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pond-adapters-light-ring"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "pond-core",
+ "tracing",
+]
+
+[[package]]
 name = "pond-adapters-lightning"
 version = "0.1.0"
 dependencies = [
