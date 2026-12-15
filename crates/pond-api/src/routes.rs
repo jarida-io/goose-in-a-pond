@@ -5452,10 +5452,18 @@ struct MessageFeedbackRequest {
 /// Set or clear the like/dislike training-feedback flag on one message.
 async fn set_message_feedback_handler(
     State(state): State<Arc<AppState>>,
+    principal: Option<axum::Extension<pond_core::security::ports::policy::Principal>>,
     Path((session_id, message_id)): Path<(String, String)>,
     body: Result<Json<MessageFeedbackRequest>, JsonRejection>,
 ) -> Result<StatusCode, (StatusCode, Json<Value>)> {
     use pond_core::user_data::ports::session_storage::SessionStorageError;
+    if !caller_may_read_session(&state, principal.as_ref(), &session_id).await {
+        let missing = SessionStorageError::SessionNotFound(session_id);
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": missing.to_string()})),
+        ));
+    }
     let Json(req) = body.map_err(|e| {
         (
             StatusCode::BAD_REQUEST,

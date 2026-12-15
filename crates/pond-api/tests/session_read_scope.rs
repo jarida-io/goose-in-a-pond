@@ -177,10 +177,22 @@ async fn pond() -> Pond {
 }
 
 async fn get(pond: &Pond, token: &str, uri: &str) -> (StatusCode, String) {
+    send(pond, token, "GET", uri, None).await
+}
+
+async fn send(
+    pond: &Pond,
+    token: &str,
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+) -> (StatusCode, String) {
     let request = Request::builder()
+        .method(method)
         .uri(uri)
         .header("Authorization", format!("Bearer {token}"))
-        .body(Body::empty())
+        .header("Content-Type", "application/json")
+        .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
         .unwrap();
     let response = pond.router.clone().oneshot(request).await.unwrap();
     let status = response.status();
@@ -285,4 +297,31 @@ async fn a_conversations_pictures_follow_its_messages() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = get(&p, "amina-token", &url("shared-chat", &shared_picture)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_member_votes_only_on_their_own_and_shared_conversations() {
+    let p = pond().await;
+    let vote = |session: &str| format!("/api/v1/sessions/{session}/messages/{session}-m1/feedback");
+    let liked = Some(serde_json::json!({"liked": false}));
+
+    let (status, body) = send(
+        &p,
+        "amina-token",
+        "PUT",
+        &vote("otieno-chat"),
+        liked.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let otieno = p.storage.get_messages("otieno-chat").await.unwrap();
+    assert_eq!(
+        otieno[0].liked, None,
+        "Amina's phone voted on Otieno's reply"
+    );
+
+    for session in ["amina-chat", "shared-chat"] {
+        let (status, body) = send(&p, "amina-token", "PUT", &vote(session), liked.clone()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{session}: {body}");
+    }
 }
