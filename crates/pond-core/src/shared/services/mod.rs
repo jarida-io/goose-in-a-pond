@@ -1,4 +1,5 @@
 pub mod agent_activations;
+pub mod agent_notes;
 pub mod agent_prefill;
 pub mod agent_templates;
 pub mod cart_watch;

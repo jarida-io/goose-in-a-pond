@@ -1,10 +1,9 @@
 //! Memory MCP server: recall, save and forget memory fragments.
 
 use pond_core::models::ports::embedding::EmbeddingProvider;
-use pond_core::shared::domain::agent_note::{
-    dropped_for_room, same_note, tidy, AgentNote, NoteKind,
-};
+use pond_core::shared::domain::agent_note::{tidy, NoteKind};
 use pond_core::shared::ports::agent_notes::AgentNotesRepository;
+use pond_core::shared::services::agent_notes::{keep_note, Kept};
 use pond_core::shared::services::child_sessions::{process_child_sessions, ChildSessionRegistry};
 use pond_core::shared::services::turn_authority::TurnAuthorityRegistry;
 use pond_core::user_data::domain::member_profile::{
@@ -272,27 +271,13 @@ impl MemoryMcpServer {
                 None,
             )
         };
-        let existing = notes
-            .owned(owner.as_deref(), kind)
+        // Few are kept, so the list stays read: the oldest makes room.
+        let kept = keep_note(notes.as_ref(), &scope, owner, kind, text.clone())
             .await
             .map_err(internal)?;
-        if existing.iter().any(|note| same_note(&note.text, &text)) {
+        if matches!(kept, Kept::Already(_)) {
             return Ok(said("Already noted."));
         }
-        // Few are kept, so the list stays read: the oldest makes room.
-        for old in dropped_for_room(kind, &existing) {
-            let _ = notes.remove(&old, &scope).await;
-        }
-        notes
-            .add(AgentNote {
-                id: uuid::Uuid::new_v4().to_string(),
-                profile_id: owner,
-                kind,
-                text: text.clone(),
-                created_at: chrono::Utc::now(),
-            })
-            .await
-            .map_err(internal)?;
         tracing::info!(
             target: "giap::trace",
             kind = "agent_note_written",
