@@ -108,12 +108,39 @@ pub async fn render(address: &str) -> Result<String, NotRendered> {
     outcome
 }
 
+/// Most of the browser's stderr kept for a failure's reason.
+const STDERR_KEPT: usize = 8 * 1024;
+/// Longest reason taken from it.
+const REASON_CHARS: usize = 240;
+
+/// The browser's own reason a render gave nothing, shortened: its last `FATAL` log line, else
+/// its last `ERROR` line, else the last line it wrote. A crash ends stderr with a stack trace,
+/// whose last line says nothing.
+fn last_complaint(stderr: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(stderr);
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let tagged = |tag: &str| lines.iter().rev().find(|l| l.contains(tag)).copied();
+    let line = tagged(":FATAL:")
+        .or_else(|| tagged(":ERROR:"))
+        .or_else(|| lines.last().copied())?;
+    let start = line
+        .char_indices()
+        .rev()
+        .nth(REASON_CHARS - 1)
+        .map_or(0, |(at, _)| at);
+    Some(line[start..].to_string())
+}
+
 async fn run(browser: &Path, address: &str, profile: &Path) -> Result<String, NotRendered> {
     let mut child = tokio::process::Command::new(browser)
         .args(rules::render_args(address, profile))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| NotRendered::Failed(format!("the browser did not start: {e}")))?;
@@ -121,6 +148,23 @@ async fn run(browser: &Path, address: &str, profile: &Path) -> Result<String, No
         .stdout
         .take()
         .ok_or_else(|| NotRendered::Failed("the browser gave no output".to_string()))?;
+    // Read alongside stdout, so a browser that dies at start says why instead of nothing.
+    let stderr = child.stderr.take().map(|mut err| {
+        tokio::spawn(async move {
+            let mut kept = Vec::new();
+            let mut chunk = [0u8; 4 * 1024];
+            while let Ok(n) = err.read(&mut chunk).await {
+                if n == 0 {
+                    break;
+                }
+                kept.extend_from_slice(&chunk[..n]);
+                if kept.len() > STDERR_KEPT {
+                    kept.drain(..kept.len() - STDERR_KEPT);
+                }
+            }
+            kept
+        })
+    });
     let read = async {
         let mut html = Vec::new();
         let mut chunk = [0u8; 16 * 1024];
@@ -144,9 +188,20 @@ async fn run(browser: &Path, address: &str, profile: &Path) -> Result<String, No
     let html = html.map_err(|_| NotRendered::Failed("the browser took too long".to_string()))?;
     let html = String::from_utf8_lossy(&html).into_owned();
     if html.trim().is_empty() {
-        return Err(NotRendered::Failed(
-            "the browser gave an empty page".to_string(),
-        ));
+        let said = match stderr {
+            Some(task) => tokio::time::timeout(Duration::from_secs(1), task)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .and_then(|bytes| last_complaint(&bytes)),
+            None => None,
+        };
+        let reason = match said {
+            Some(said) => format!("the browser gave an empty page: {said}"),
+            None => "the browser gave an empty page".to_string(),
+        };
+        tracing::warn!(target: "giap::trace", kind = "web_page_render_empty", reason = %reason, "the browser rendered nothing");
+        return Err(NotRendered::Failed(reason));
     }
     Ok(html)
 }
@@ -396,6 +451,31 @@ mod tests {
             rules::rough_text_chars(&rendered)
         ));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_browser_that_rendered_nothing_is_reported_by_its_last_words() {
+        let stderr = b"[0101/000000.1:WARNING:x.cc(1)] noise\n\
+            [0101/000000.2:FATAL:zygote_host_impl_linux.cc(127)] No usable sandbox!\n\n";
+        assert_eq!(
+            last_complaint(stderr).as_deref(),
+            Some("[0101/000000.2:FATAL:zygote_host_impl_linux.cc(127)] No usable sandbox!")
+        );
+        assert_eq!(last_complaint(b"\n  \n"), None);
+        let crashed = b"[1:1:ERROR:bus.cc(407)] no D-Bus\n\
+            [1:1:FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox!\n\
+            #0 0x55d1 base::debug::CollectStackTrace()\n\
+            [end of stack trace]\n";
+        assert_eq!(
+            last_complaint(crashed).as_deref(),
+            Some("[1:1:FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox!"),
+            "a crash's reason is its FATAL line, not the end of its stack trace"
+        );
+        let long = "x".repeat(REASON_CHARS * 2);
+        assert_eq!(
+            last_complaint(long.as_bytes()).unwrap().chars().count(),
+            REASON_CHARS
+        );
     }
 
     #[tokio::test]
