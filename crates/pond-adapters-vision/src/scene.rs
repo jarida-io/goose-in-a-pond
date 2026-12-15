@@ -140,6 +140,10 @@ impl SceneWatch {
                         share,
                         area,
                         parcel = id,
+                        x = bbox.x,
+                        y = bbox.y,
+                        w = bbox.w,
+                        h = bbox.h,
                         "the scene after a visit holds something new"
                     );
                     let before = region.iter().map(|&cell| (cell, reference[cell])).collect();

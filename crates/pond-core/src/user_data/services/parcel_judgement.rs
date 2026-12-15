@@ -5,7 +5,8 @@ use crate::user_data::domain::vision::{FractionBox, ParcelVerdict};
 
 /// Fixed so it stays in the KV prefix; the region goes in the user message.
 pub const PARCEL_SYSTEM: &str = "\
-You check one picture from a home's doorstep camera before the household is told \
+You check one close-up from a home's doorstep camera, cropped round something new \
+in the scene, before the household is told \
 that something was delivered or left there.
 
 Answer whether a parcel, a box, a sack, a bag or an envelope has been left at the \

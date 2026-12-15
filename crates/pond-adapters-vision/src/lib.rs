@@ -3,6 +3,7 @@
 
 pub mod annotate;
 mod capture;
+mod close_up;
 mod discovery;
 mod ffmpeg_source;
 mod gst;

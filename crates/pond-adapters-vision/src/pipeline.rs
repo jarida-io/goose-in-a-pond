@@ -342,7 +342,15 @@ async fn judged(
             .to_string(),
         );
     };
-    tokio::time::timeout(JUDGE_WAIT, judge.judge(jpeg, bbox))
+    // The close-up when it can be made, else the whole frame: never nothing to look at.
+    let (picture, region) = match crate::close_up::close_up(jpeg, bbox) {
+        Ok(close) => close,
+        Err(e) => {
+            tracing::warn!(error = %e, "a parcel candidate's close-up could not be made; judging the whole frame");
+            (jpeg.to_vec(), bbox)
+        }
+    };
+    tokio::time::timeout(JUDGE_WAIT, judge.judge(&picture, region))
         .await
         .unwrap_or_else(|_| ParcelVerdict::Unchecked("the picture model took too long".to_string()))
 }
