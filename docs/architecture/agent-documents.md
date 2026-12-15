@@ -50,6 +50,16 @@ shared prefix. A follow-up is shown to one heartbeat, which turns it into a job 
 and is deleted once that heartbeat has answered; one no heartbeat reached in 30 days is dropped.
 A member reads both and removes any with `GET /me/notes` and `DELETE /me/notes/{id}`.
 
+A member can also teach a lesson. A thumbs down on a reply, in the desktop or phone chat, opens a
+one-line correction (`PUT /sessions/{id}/messages/{id}/correction`). It is kept on the reply in
+`session_messages` (migration `0122`: `correction`, `lesson_id`, and `feedback_by`/`feedback_at`
+for every vote), and becomes a lesson quoting the request it answered: `When asked "turn on the
+TV": not that TV, the bedroom one`. It is written the way `note_to_self` writes one
+(`keep_note`), with no model call, and owned by the conversation's member, or the household on a
+shared conversation. So it reaches that member's next conversation and never edits the system
+prompt. The reply shows what Goose learnt, with Undo, which removes the lesson. Votes,
+corrections and who gave them stay on the Pond, as rows a dataset miner can read.
+
 ## Heartbeat
 
 The heartbeat is the proactive review, made to run by itself with something to go through.
