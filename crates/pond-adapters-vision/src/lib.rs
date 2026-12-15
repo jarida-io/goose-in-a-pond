@@ -13,6 +13,7 @@ mod motion;
 mod parcel;
 mod pipeline;
 mod process;
+mod scene;
 mod snapshot;
 mod supervisor;
 mod tracker;

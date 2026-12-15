@@ -117,6 +117,14 @@ impl MotionDetector {
         self.last_change
     }
 
+    /// The newest frame's luma grid and how many cells wide it is: what the scene watcher
+    /// compares, so a frame is read once for both.
+    pub fn latest_grid(&self) -> Option<(&[u8], usize)> {
+        self.history
+            .back()
+            .map(|(_, grid)| (grid.as_slice(), self.cfg.grid_w.max(1) as usize))
+    }
+
     /// Point-sample one pixel per cell into a `grid_w`×`grid_h` BT.601 luma grid.
     fn luma_grid(&self, frame: &Frame) -> Vec<u8> {
         self.sample_grid(frame.width, frame.height, |x, y| {

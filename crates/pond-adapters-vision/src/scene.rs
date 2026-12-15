@@ -1,0 +1,392 @@
+//! Finds what someone left behind even when the detector cannot name it.
+//!
+//! The detector's `package` stands in for a parcel with COCO's backpack, handbag and suitcase,
+//! so a cardboard box, a sack or a soft bag is never one of its boxes. This watcher needs no
+//! name. It keeps a picture of the scene while nobody is in it (the motion detector's luma
+//! grid), and once a person has come and gone and the scene has been still for
+//! [`STILL_FOR`](crate::parcel::STILL_FOR), the compact region that differs from the empty scene
+//! is a candidate. A change over most of the picture is the light or the camera, not a parcel,
+//! and only moves the reference on. A region that later goes back to how it was before is a
+//! removed parcel.
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use pond_core::user_data::domain::vision::FractionBox;
+
+use crate::parcel::STILL_FOR;
+
+/// Per-cell luma difference from the empty scene that counts the cell as changed.
+const CELL_DELTA: u8 = 30;
+/// Share of cells changing from one frame to the next under which the scene is still.
+const STILL_SHARE: f64 = 0.01;
+/// How long an empty, still scene waits before it becomes the reference.
+const SETTLE: Duration = Duration::from_secs(5);
+/// An empty scene still this long replaces the reference, so the day's light drifts in with it.
+const REFRESH_AFTER: Duration = Duration::from_secs(120);
+/// Smallest and largest region, as a share of the picture, that can be a parcel left behind.
+const MIN_REGION: f64 = 0.002;
+const MAX_REGION: f64 = 0.25;
+/// A change over more of the picture than this is the light or the camera.
+const WHOLESALE: f64 = 0.35;
+/// Share of a left parcel's cells back to how they were before that means it has gone.
+const GONE_SHARE: f64 = 0.7;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SceneChange {
+    /// A compact region differs from the empty scene after a person came and went.
+    Left { id: u64, bbox: FractionBox },
+    /// A region announced as left looks as it did before again.
+    Removed { id: u64 },
+}
+
+#[derive(Debug)]
+struct LeftThing {
+    id: u64,
+    /// Grid cells it covers, with each cell's value before it was left.
+    before: Vec<(usize, u8)>,
+}
+
+#[derive(Debug, Default)]
+pub struct SceneWatch {
+    reference: Option<Vec<u8>>,
+    last: Option<Vec<u8>>,
+    still_since: Option<Instant>,
+    /// A person was in view since the reference was taken: look for what they left.
+    visited: bool,
+    left: Vec<LeftThing>,
+    next_id: u64,
+}
+
+impl SceneWatch {
+    /// Fold one frame's luma grid in, `w` cells across, with whether anyone is in view.
+    pub fn observe(
+        &mut self,
+        grid: &[u8],
+        w: usize,
+        someone_in_view: bool,
+        now: Instant,
+    ) -> Vec<SceneChange> {
+        let mut changes = Vec::new();
+        if grid.is_empty() || w == 0 || !grid.len().is_multiple_of(w) {
+            return changes;
+        }
+        let moved = match &self.last {
+            Some(last) if last.len() == grid.len() => share_changed(last, grid, CELL_DELTA),
+            // A first frame, or one after the grid changed size, has nothing to have moved from.
+            _ => 0.0,
+        };
+        self.last = Some(grid.to_vec());
+        if someone_in_view || moved > STILL_SHARE {
+            self.still_since = None;
+            self.visited |= someone_in_view && self.reference.is_some();
+            return changes;
+        }
+        let still_since = *self.still_since.get_or_insert(now);
+        let still = now.duration_since(still_since);
+
+        let Some(mut reference) = self.reference.clone().filter(|r| r.len() == grid.len()) else {
+            if still >= SETTLE {
+                self.reference = Some(grid.to_vec());
+            }
+            return changes;
+        };
+        if still < STILL_FOR {
+            return changes;
+        }
+
+        // What was left and is gone again.
+        self.left.retain(|thing| {
+            let back = thing
+                .before
+                .iter()
+                .filter(|(cell, was)| grid[*cell].abs_diff(*was) <= CELL_DELTA)
+                .count();
+            let gone = back as f64 >= thing.before.len() as f64 * GONE_SHARE;
+            if gone {
+                // The reference held it since it was left; its place is empty again.
+                for &(cell, was) in &thing.before {
+                    reference[cell] = was;
+                }
+                changes.push(SceneChange::Removed { id: thing.id });
+            }
+            !gone
+        });
+
+        if self.visited {
+            self.visited = false;
+            let changed: Vec<bool> = grid
+                .iter()
+                .zip(&reference)
+                .map(|(now, was)| now.abs_diff(*was) > CELL_DELTA)
+                .collect();
+            let share = changed.iter().filter(|c| **c).count() as f64 / grid.len() as f64;
+            if share <= WHOLESALE {
+                if let Some(region) = largest_region(&changed, w) {
+                    let area = region.len() as f64 / grid.len() as f64;
+                    if (MIN_REGION..=MAX_REGION).contains(&area) {
+                        self.next_id += 1;
+                        let id = self.next_id;
+                        let bbox = bounds(&region, w, grid.len() / w);
+                        let before = region.iter().map(|&cell| (cell, reference[cell])).collect();
+                        self.left.push(LeftThing { id, before });
+                        changes.push(SceneChange::Left { id, bbox });
+                    }
+                }
+            }
+            self.reference = Some(grid.to_vec());
+        } else if still >= REFRESH_AFTER {
+            self.reference = Some(grid.to_vec());
+            self.still_since = Some(now);
+        } else {
+            self.reference = Some(reference);
+        }
+        changes
+    }
+}
+
+fn share_changed(a: &[u8], b: &[u8], delta: u8) -> f64 {
+    a.iter()
+        .zip(b)
+        .filter(|(x, y)| x.abs_diff(**y) > delta)
+        .count() as f64
+        / a.len() as f64
+}
+
+/// The cells of the largest 4-connected region of changed cells.
+fn largest_region(changed: &[bool], w: usize) -> Option<Vec<usize>> {
+    let h = changed.len() / w;
+    let mut seen = vec![false; changed.len()];
+    let mut best: Option<Vec<usize>> = None;
+    for start in 0..changed.len() {
+        if !changed[start] || seen[start] {
+            continue;
+        }
+        let mut region = Vec::new();
+        let mut queue = VecDeque::from([start]);
+        seen[start] = true;
+        while let Some(cell) = queue.pop_front() {
+            region.push(cell);
+            let (x, y) = (cell % w, cell / w);
+            let neighbours = [
+                (x > 0).then(|| cell - 1),
+                (x + 1 < w).then(|| cell + 1),
+                (y > 0).then(|| cell - w),
+                (y + 1 < h).then(|| cell + w),
+            ];
+            for next in neighbours.into_iter().flatten() {
+                if changed[next] && !seen[next] {
+                    seen[next] = true;
+                    queue.push_back(next);
+                }
+            }
+        }
+        if best.as_ref().is_none_or(|b| region.len() > b.len()) {
+            best = Some(region);
+        }
+    }
+    best
+}
+
+/// The box around `cells`, as fractions of a `w`×`h` grid.
+fn bounds(cells: &[usize], w: usize, h: usize) -> FractionBox {
+    let xs = cells.iter().map(|c| c % w);
+    let ys = cells.iter().map(|c| c / w);
+    let (x0, x1) = (xs.clone().min().unwrap_or(0), xs.max().unwrap_or(0));
+    let (y0, y1) = (ys.clone().min().unwrap_or(0), ys.max().unwrap_or(0));
+    FractionBox {
+        x: x0 as f32 / w as f32,
+        y: y0 as f32 / h as f32,
+        w: (x1 - x0 + 1) as f32 / w as f32,
+        h: (y1 - y0 + 1) as f32 / h as f32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const W: usize = 64;
+    const H: usize = 36;
+
+    fn scene(base: u8) -> Vec<u8> {
+        vec![base; W * H]
+    }
+
+    /// `base` with a `cw`×`ch` block of `value` at cell (`x`, `y`).
+    fn with_block(base: u8, x: usize, y: usize, cw: usize, ch: usize, value: u8) -> Vec<u8> {
+        let mut g = scene(base);
+        for row in y..y + ch {
+            for col in x..x + cw {
+                g[row * W + col] = value;
+            }
+        }
+        g
+    }
+
+    /// One frame a second from `from` for `secs`.
+    fn frames(
+        watch: &mut SceneWatch,
+        from: Instant,
+        secs: u64,
+        grid: &[u8],
+        person: bool,
+    ) -> Vec<SceneChange> {
+        (0..secs)
+            .flat_map(|s| watch.observe(grid, W, person, from + Duration::from_secs(s)))
+            .collect()
+    }
+
+    #[test]
+    fn something_left_after_a_visit_is_found_once_the_scene_is_still() {
+        let mut watch = SceneWatch::default();
+        let t0 = Instant::now();
+        frames(&mut watch, t0, 6, &scene(100), false); // the empty scene settles
+        frames(
+            &mut watch,
+            t0 + Duration::from_secs(6),
+            4,
+            &scene(100),
+            true,
+        ); // a visit
+        let box_left = with_block(100, 50, 28, 6, 5, 180);
+        let t1 = t0 + Duration::from_secs(10);
+        let early = frames(&mut watch, t1, 20, &box_left, false);
+        assert!(early.is_empty(), "not before it has been still: {early:?}");
+        let found = frames(
+            &mut watch,
+            t1 + Duration::from_secs(20),
+            3,
+            &box_left,
+            false,
+        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        let SceneChange::Left { bbox, .. } = found[0] else {
+            panic!("{found:?}")
+        };
+        assert!(
+            (bbox.x - 50.0 / 64.0).abs() < 1e-6 && (bbox.w - 6.0 / 64.0).abs() < 1e-6,
+            "{bbox:?}"
+        );
+    }
+
+    #[test]
+    fn nothing_is_found_without_a_visit_or_when_nothing_was_left() {
+        let mut watch = SceneWatch::default();
+        let t0 = Instant::now();
+        let quiet = frames(&mut watch, t0, 200, &scene(100), false);
+        assert!(quiet.is_empty(), "{quiet:?}");
+        frames(
+            &mut watch,
+            t0 + Duration::from_secs(200),
+            3,
+            &scene(100),
+            true,
+        );
+        let after = frames(
+            &mut watch,
+            t0 + Duration::from_secs(203),
+            40,
+            &scene(100),
+            false,
+        );
+        assert!(after.is_empty(), "a visit that left nothing: {after:?}");
+    }
+
+    #[test]
+    fn a_change_of_light_over_the_whole_scene_is_not_a_parcel() {
+        let mut watch = SceneWatch::default();
+        let t0 = Instant::now();
+        frames(&mut watch, t0, 6, &scene(100), false);
+        frames(
+            &mut watch,
+            t0 + Duration::from_secs(6),
+            2,
+            &scene(100),
+            true,
+        );
+        let brighter = frames(
+            &mut watch,
+            t0 + Duration::from_secs(8),
+            40,
+            &scene(170),
+            false,
+        );
+        assert!(brighter.is_empty(), "{brighter:?}");
+    }
+
+    #[test]
+    fn a_left_thing_that_is_taken_away_is_removed() {
+        let mut watch = SceneWatch::default();
+        let t0 = Instant::now();
+        frames(&mut watch, t0, 6, &scene(100), false);
+        frames(
+            &mut watch,
+            t0 + Duration::from_secs(6),
+            2,
+            &scene(100),
+            true,
+        );
+        let box_left = with_block(100, 10, 30, 4, 4, 20);
+        let left = frames(
+            &mut watch,
+            t0 + Duration::from_secs(8),
+            25,
+            &box_left,
+            false,
+        );
+        let id = match left.as_slice() {
+            [SceneChange::Left { id, .. }] => *id,
+            other => panic!("{other:?}"),
+        };
+        frames(&mut watch, t0 + Duration::from_secs(33), 2, &box_left, true); // collected
+        let taken = frames(
+            &mut watch,
+            t0 + Duration::from_secs(35),
+            25,
+            &scene(100),
+            false,
+        );
+        assert_eq!(taken, vec![SceneChange::Removed { id }]);
+    }
+
+    #[test]
+    fn a_change_too_small_or_too_large_is_left_alone() {
+        let mut watch = SceneWatch::default();
+        let t0 = Instant::now();
+        frames(&mut watch, t0, 6, &scene(100), false);
+        frames(
+            &mut watch,
+            t0 + Duration::from_secs(6),
+            2,
+            &scene(100),
+            true,
+        );
+        let speck = frames(
+            &mut watch,
+            t0 + Duration::from_secs(8),
+            25,
+            &with_block(100, 5, 5, 1, 1, 200),
+            false,
+        );
+        assert!(speck.is_empty(), "one cell is noise: {speck:?}");
+        frames(
+            &mut watch,
+            t0 + Duration::from_secs(33),
+            2,
+            &scene(100),
+            true,
+        );
+        let wall = frames(
+            &mut watch,
+            t0 + Duration::from_secs(35),
+            25,
+            &with_block(100, 0, 0, 40, 30, 200),
+            false,
+        );
+        assert!(
+            wall.is_empty(),
+            "half the picture is not a parcel: {wall:?}"
+        );
+    }
+}

@@ -1400,7 +1400,8 @@ exist. At most 500 ids per request (`400` beyond); `403`, `500` and `503` as abo
 `CameraEvent` is `{id, camera_id, event_type, confidence, snapshot_path, snapshot_url, metadata,
 acknowledged, created_at}`. `snapshot_url` is `/api/v1/camera/events/{id}/snapshot`, or null when
 the event has no snapshot. `metadata` is an object or null; pond vision events carry
-`{changed_fraction?, source, face_detected, face_unknown, track_id?, parcel_id?, identified_profile?,
+`{changed_fraction?, source, face_detected, face_unknown, track_id?, parcel_id?, parcel_source?,
+confirmed?, judge_reason?, identified_profile?,
 identified_name?, face_confidence?, face_bbox?, face_landmarks?}`. With the YOLOX detector the pond
 follows people instead of sampling motion: it looks five times a second while anyone is in view or
 for 5 s after any change of 2% of the picture (or `vision_motion_threshold`, if lower), and each
@@ -1413,19 +1414,30 @@ followed no other motion event is raised; otherwise motion is named by the same 
 
 Motion is never named `package`. The detector's package label is a proxy (COCO has no parcel
 class; backpacks, handbags and suitcases stand in), so one look cannot tell a parcel left on the
-step from a bag carried past. Package boxes are followed instead, and one raises a single
-`package` event (with its `parcel_id`) once all of these hold:
+step from a bag carried past, and many parcels are never one of its boxes at all. Two watchers
+find parcels instead:
 
-- it has kept its place for 20 s
-- no person's box covers it
-- a person was in view within 10 s before it appeared, or while it waited
+- **The detector's package boxes** (`parcel.rs`). One counts when it has kept its place for 20 s,
+  no person's box covers it, and a person was in view within 10 s before it appeared or while
+  it waited.
+- **A change in the empty scene** (`scene.rs`), for what the detector cannot name: a cardboard
+  box, a sack, a soft bag. The pond keeps the motion check's luma grid of the scene while nobody
+  is in it. Once a person has come and gone and the scene has been still for 20 s, the largest
+  compact region that differs from the empty scene (between 0.2% and 25% of the picture) is a
+  candidate. A change over more than 35% of the picture is the light or the camera, and only
+  moves the reference on.
 
-A parcel hidden for up to 5 s keeps its wait. A counted parcel unseen for 60 s raises
-`package_removed`, which an event-type filter keeps wherever `package` is enabled. While a parcel
-waits, the detector looks once a second; while a counted one sits there, every 10 s. The rules live
-in `crates/pond-adapters-vision/src/parcel.rs`. To judge a change to them on recorded doorstep
-clips, run `cargo run --release -p pond-adapters-vision-onnx --example vision_eval -- --manifest
-<clips.json> --model <yolox_nano.onnx>`; the example's header documents the manifest.
+Each candidate is shown once to the pond's own picture model (`ParcelJudge`, on the inference
+bus's Task lane, waited for at most 30 s) with where to look. It is dropped when the model says
+nothing was left; otherwise one `package` event is raised for it. A parcel both watchers see is
+announced once. The event's metadata carries `parcel_id`, `parcel_source` (`detector` or
+`scene`), `confirmed` (`true` when the model saw a parcel, `false` when it could not look, for
+example with a model that reads no pictures or one busy with a person's turn) and `judge_reason`.
+A counted parcel that goes (unseen for 60 s, or its region back to how the scene was before)
+raises `package_removed`, which an event-type filter keeps wherever `package` is enabled. To judge
+a change to these rules on recorded doorstep clips, run `cargo run --release -p
+pond-adapters-vision-onnx --example vision_eval -- --manifest <clips.json> --model
+<yolox_nano.onnx>`; the example's header documents the manifest.
 
 With `cameras_enabled` off, the snapshot, stream, event-snapshot and SSE routes and
 `POST /faces/register-from-camera` answer `403 {"error", "reason": "cameras_disabled"}`, read from

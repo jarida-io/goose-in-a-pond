@@ -4528,6 +4528,11 @@ async fn run_server(
             pond_adapters_vision::LiveCameraRegistry::global().clone(),
         )
         .with_classifier(classifier)
+        .with_parcel_judge(Arc::new(pond_server::parcel_judge::ModelParcelJudge::new(
+            Arc::new(pond_server::engine_runner::ProviderModel::new(
+                llm_provider.clone(),
+            )),
+        )))
         .with_face_recognizer(face_recognition.clone())
         .with_profile_repo(profile_repo.clone())
         .with_snapshots(pond_adapters_vision::SnapshotConfig::new(

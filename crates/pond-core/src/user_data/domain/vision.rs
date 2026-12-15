@@ -120,6 +120,17 @@ impl EventSignals<'_> {
     }
 }
 
+/// What the picture model made of a parcel candidate, with its own short reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParcelVerdict {
+    /// Something has been left there: announce it.
+    Parcel(String),
+    /// Nothing left there, such as a moved chair or a shadow: say nothing.
+    NotAParcel(String),
+    /// The model could not look, or its answer could not be read: announce it unconfirmed.
+    Unchecked(String),
+}
+
 /// One captured camera frame, packed RGB24 (`len == width * height * 3`).
 #[derive(Debug, Clone)]
 pub struct Frame {
