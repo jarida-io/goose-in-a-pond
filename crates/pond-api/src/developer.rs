@@ -11,6 +11,7 @@ use pond_core::security::domain::developer_mode::DebugSwitch;
 use pond_core::security::domain::event::{Event, EventCategory, PrivacySensitivity};
 use pond_core::security::ports::policy::Principal;
 use pond_core::security::ports::test_pond::TestPondMark;
+use pond_core::user_data::domain::profile::Role;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -66,7 +67,8 @@ pub struct DebugBody {
     enabled: bool,
 }
 
-/// `PUT /api/v1/developer/debug` with `{enabled}`; `409 not_a_test_pond` on a home Pond.
+/// `PUT /api/v1/developer/debug` with `{enabled}`; `409 not_a_test_pond` on a home Pond, and
+/// `403 developer_only` when anyone but a Developer turns it on. Anyone paired may turn it off.
 pub async fn set_debug(
     State(state): State<Arc<AppState>>,
     principal: Option<Extension<Principal>>,
@@ -77,6 +79,15 @@ pub async fn set_debug(
         return Err((
             StatusCode::CONFLICT,
             Json(json!({ "error": "not_a_test_pond" })),
+        ));
+    }
+    if body.enabled
+        && crate::routes::resolve_role_from_principal(&state, principal.as_ref()).await
+            != Some(Role::Developer)
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "developer_only" })),
         ));
     }
     state.developer.debug.set(body.enabled);

@@ -254,6 +254,48 @@ async fn a_developer_turns_debug_on_and_off() {
 }
 
 #[tokio::test]
+async fn only_a_developer_turns_debug_on() {
+    // The sole member's phone counts as the owner's; Kevin's is a member's.
+    let owner = pond(Some(true)).await;
+    let member = pond_as(Some(true), Role::Member).await;
+    for (pond, role) in [(&owner, "owner"), (&member, "member")] {
+        let (_, body) = send(pond, Method::GET, Some(PHONE), None).await;
+        assert_eq!(body["role"], role);
+        let (status, body) = send(
+            pond,
+            Method::PUT,
+            Some(PHONE),
+            Some(json!({ "enabled": true })),
+        )
+        .await;
+        assert_eq!(
+            (status, body),
+            (StatusCode::FORBIDDEN, json!({ "error": "developer_only" })),
+            "{role}"
+        );
+        assert!(!pond.debug.is_on(), "{role}");
+    }
+}
+
+#[tokio::test]
+async fn anyone_paired_turns_debug_off() {
+    let pond = pond_as(Some(true), Role::Member).await;
+    pond.debug.set(true);
+    let (status, body) = send(
+        &pond,
+        Method::PUT,
+        Some(PHONE),
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_eq!(
+        (status, body),
+        (StatusCode::OK, json!({ "test_pond": true, "debug": false }))
+    );
+    assert!(!pond.debug.is_on());
+}
+
+#[tokio::test]
 async fn taking_the_mark_away_turns_debug_off() {
     let pond = pond_as(Some(true), Role::Developer).await;
     send(
