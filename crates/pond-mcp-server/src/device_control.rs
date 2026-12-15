@@ -16,6 +16,7 @@ use pond_core::user_data::ports::profile::ProfileRepository;
 use pond_core::user_data::services::household_permission::{
     may_control_device, PermissionDecision,
 };
+use pond_core::user_data::services::unlock_go_ahead::{UnlockCaller, UnlockDecision, UnlockHolds};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
@@ -28,7 +29,8 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+use std::time::Instant;
 
 // ── Parameter struct ─────────────────────────────────────────────────────────
 // All optional with a flatten absorber, so `{}` or stray fields from a small model still parse.
@@ -273,6 +275,39 @@ impl DeviceControlMcpServer {
         (scope, role)
     }
 
+    /// Who is asking, for the unlock rule: a live conversation turn, or nobody present. A direct
+    /// dispatch carries no turn (any paired client or MCP App iframe can reach it), and neither
+    /// does a schedule, so neither can unlock.
+    fn unlock_caller(&self, ctx: &RequestContext<RoleServer>) -> UnlockCaller {
+        if ctx.extensions.get::<ProfileScope>().is_some() {
+            return UnlockCaller::Unattended;
+        }
+        let Some(engine) = crate::session_meta::session_from_meta(&ctx.meta) else {
+            return UnlockCaller::Unattended;
+        };
+        let Some(turns) = self
+            .turns
+            .clone()
+            .or_else(|| crate::installed_orchestrator_deps().map(|deps| deps.authorities()))
+        else {
+            return UnlockCaller::Unattended;
+        };
+        match (
+            turns.authority_for_engine_session(&engine),
+            turns.turn_serial(&engine),
+        ) {
+            (Some(authority), Some(turn))
+                if !authority.session_id().starts_with(SCHEDULE_SESSION_PREFIX) =>
+            {
+                UnlockCaller::Turn {
+                    session: authority.session_id().to_string(),
+                    turn,
+                }
+            }
+            _ => UnlockCaller::Unattended,
+        }
+    }
+
     /// The registered id for a caller's reference, or the guidance to send instead.
     async fn resolve_or_explain(
         &self,
@@ -322,6 +357,38 @@ impl DeviceControlMcpServer {
 
 /// The pond session prefix of a schedule's run (`schedule_executors.rs`).
 const SCHEDULE_SESSION_PREFIX: &str = "sched-";
+
+/// Why an unlock of `device_id` does not go ahead now, or `None` when it may.
+fn unlock_held(caller: &UnlockCaller, device_id: &str) -> Option<String> {
+    let decision = UNLOCK_HOLDS.decide(caller, device_id, Instant::now());
+    let kind = match decision {
+        UnlockDecision::Go => "unlock_go_ahead",
+        UnlockDecision::AskFirst => "unlock_held",
+        UnlockDecision::WaitForAnswer => "unlock_waiting",
+        UnlockDecision::Refused => "unlock_refused",
+    };
+    tracing::info!(target: "giap::trace", kind, device_id, "an unlock was asked for");
+    match decision {
+        UnlockDecision::Go => None,
+        UnlockDecision::AskFirst => Some(format!(
+            "Nothing was unlocked yet. Unlocking '{device_id}' needs the person's go-ahead: ask \
+             them now whether to unlock it, and call set_device_state again with locked=false \
+             once they say yes in their next message, within two minutes."
+        )),
+        UnlockDecision::WaitForAnswer => Some(format!(
+            "Nothing was unlocked: '{device_id}' unlocks only after the person answers in a new \
+             message. Ask them, and wait for their reply."
+        )),
+        UnlockDecision::Refused => Some(format!(
+            "Nothing was unlocked: '{device_id}' is unlocked only in a conversation, after the \
+             person confirms. A schedule or an app's direct call cannot unlock a door."
+        )),
+    }
+}
+
+/// Unlock requests held for the person's answer. Process-wide, so a hold made in one turn is
+/// there for the next however the server is cloned or registered.
+static UNLOCK_HOLDS: LazyLock<UnlockHolds> = LazyLock::new(UnlockHolds::new);
 
 /// Said to a guest when the device list can't be read: their access can't be checked without it.
 const DEVICES_UNCHECKED: &str =
@@ -615,7 +682,7 @@ impl DeviceControlMcpServer {
     }
 
     #[tool(
-        description = "Set smart-device state: power, brightness, target_temp, lock, colour, fan, position, tilt, valve. device_id: id, name, or natural ref like \"the light\". Unlocking a door or disarming an alarm needs the user's explicit go-ahead in the same message. A device you cannot find is not set up yet — say so rather than guessing."
+        description = "Set smart-device state: power, brightness, target_temp, lock, colour, fan, position, tilt, valve. device_id: id, name, or natural ref like \"the light\". An unlock first only asks: call again once the person says yes in a new message. A device you cannot find is not set up yet — say so rather than guessing."
     )]
     async fn set_device_state(
         &self,
@@ -623,7 +690,8 @@ impl DeviceControlMcpServer {
         params: Parameters<SetDeviceStateParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let (scope, role) = self.caller(&ctx).await;
-        self.run_set_device_state(&ctx.meta, &scope, role, params.0)
+        let unlock = self.unlock_caller(&ctx);
+        self.run_set_device_state(&ctx.meta, &scope, role, &unlock, params.0)
             .await
     }
 
@@ -633,6 +701,7 @@ impl DeviceControlMcpServer {
         meta: &RequestMetaObject,
         scope: &ProfileScope,
         role: Option<Role>,
+        unlock: &UnlockCaller,
         p: SetDeviceStateParams,
     ) -> Result<CallToolResult, ErrorData> {
         let device_id = p.device_id.trim();
@@ -711,6 +780,12 @@ impl DeviceControlMcpServer {
             }
         };
         let device_id = device_id.as_str();
+
+        if p.locked == Some(false) {
+            if let Some(held) = unlock_held(unlock, device_id) {
+                return Ok(guidance(held));
+            }
+        }
 
         // Who to remember this command for, and what the device was before it -- read now,
         // before anything changes, so undo has a "before" to restore. Either missing (no live
@@ -1025,11 +1100,19 @@ impl DeviceControlMcpServer {
                 Err(e) => failed.push(format!("target_temp ({e})")),
             }
         }
-        if let Some(locked) = patch.locked {
-            match self.control.set_locked(device_id, locked).await {
-                Ok(_) => applied.push(format!("locked={locked}")),
-                Err(e) => failed.push(format!("lock ({e})")),
+        match patch.locked {
+            // Undo puts a door back as it was, except open: unlocking takes the person's
+            // go-ahead, which an undo never asked for.
+            Some(false) => {
+                tracing::info!(target: "giap::trace", kind = "unlock_refused", device_id, reason = "undo", "undo did not unlock a door");
+                failed
+                    .push("lock (undo never unlocks a door; ask to unlock it instead)".to_string());
             }
+            Some(true) => match self.control.set_locked(device_id, true).await {
+                Ok(_) => applied.push("locked=true".to_string()),
+                Err(e) => failed.push(format!("lock ({e})")),
+            },
+            None => {}
         }
         if patch.hue.is_some() || patch.saturation.is_some() {
             let hue = patch.hue.unwrap_or(0);
@@ -2102,6 +2185,7 @@ mod tests {
                 &meta_for("engine-amina"),
                 &ProfileScope::Household,
                 None,
+                &UnlockCaller::Unattended,
                 SetDeviceStateParams {
                     device_id: "lamp-1".into(),
                     power: Some(true),
@@ -2442,6 +2526,7 @@ mod tests {
                 &meta_for("engine-nobody"),
                 &ProfileScope::Household,
                 None,
+                &UnlockCaller::Unattended,
                 SetDeviceStateParams {
                     device_id: "lamp-1".into(),
                     power: Some(true),
@@ -2474,6 +2559,7 @@ mod tests {
                 &meta_for("engine-amina"),
                 &ProfileScope::Household,
                 None,
+                &UnlockCaller::Unattended,
                 SetDeviceStateParams {
                     device_id: "lamp-1".into(),
                     power: Some(true),
@@ -2512,6 +2598,7 @@ mod tests {
                 &meta_for("engine-amina"),
                 &ProfileScope::Household,
                 None,
+                &UnlockCaller::Unattended,
                 SetDeviceStateParams {
                     device_id: "lamp-1".into(),
                     power: Some(true),
@@ -2588,13 +2675,22 @@ mod tests {
         assert!(format!("{:?}", result.content).contains("can't tell who's asking"));
     }
 
-    /// Succeeds locking, fails unlocking -- so undo (which unlocks, to restore an unlocked
-    /// "before") fails on exactly that one field while its other field still reverts.
+    /// Records every lock and unlock it is asked for, so a test can say a door was never told
+    /// to unlock.
     #[derive(Default)]
-    struct JammedUnlockControl {
+    struct LockRecorder {
         state: Mutex<DeviceStatePatch>,
+        locks: Mutex<Vec<bool>>,
     }
-    impl JammedUnlockControl {
+    impl LockRecorder {
+        fn unlocks(&self) -> usize {
+            self.locks
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|locked| !**locked)
+                .count()
+        }
         fn seed(&self, on: bool, locked: bool) {
             let mut s = self.state.lock().unwrap();
             s.on = Some(on);
@@ -2602,7 +2698,7 @@ mod tests {
         }
     }
     #[async_trait]
-    impl DeviceControlPort for JammedUnlockControl {
+    impl DeviceControlPort for LockRecorder {
         async fn set_power(&self, id: &str, on: bool) -> anyhow::Result<DeviceControlOutcome> {
             self.state.lock().unwrap().on = Some(on);
             Ok(DeviceControlOutcome::new(
@@ -2640,9 +2736,7 @@ mod tests {
             ))
         }
         async fn set_locked(&self, id: &str, locked: bool) -> anyhow::Result<DeviceControlOutcome> {
-            if !locked {
-                anyhow::bail!("'{id}' is jammed and will not unlock");
-            }
+            self.locks.lock().unwrap().push(locked);
             self.state.lock().unwrap().locked = Some(locked);
             Ok(DeviceControlOutcome::new(
                 id,
@@ -2658,11 +2752,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_partly_failed_undo_leaves_the_record_in_place() {
+    async fn an_undo_that_would_unlock_a_door_leaves_it_locked_and_keeps_the_record() {
         use pond_core::user_data::domain::profile::ProfileScope;
         use pond_core::user_data::mocks::mock_last_action::MockLastActionRepository;
 
-        let control = Arc::new(JammedUnlockControl::default());
+        let control = Arc::new(LockRecorder::default());
         control.seed(false, false); // lamp off, door unlocked, before the command under test
 
         let last_action = Arc::new(MockLastActionRepository::default());
@@ -2680,6 +2774,7 @@ mod tests {
                 &meta_for("engine-amina"),
                 &ProfileScope::Household,
                 None,
+                &UnlockCaller::Unattended,
                 SetDeviceStateParams {
                     device_id: "lamp-1".into(),
                     power: Some(true),
@@ -2698,12 +2793,121 @@ mod tests {
 
         let text = format!("{:?}", result.content);
         assert!(text.contains("power=off"), "{text}"); // this half of the undo went through
-        assert!(text.contains("jammed"), "{text}"); // this half didn't
+        assert!(text.contains("never unlocks"), "{text}"); // this half did not
+        assert_eq!(
+            control.unlocks(),
+            0,
+            "undo must never tell a door to unlock"
+        );
 
         assert_eq!(
             last_action.last_for("amina").await.unwrap(),
             Some(recorded_before_undo),
             "a partly failed undo must not forget the action -- there's still something to retry"
+        );
+    }
+
+    fn door_server(control: Arc<LockRecorder>) -> DeviceControlMcpServer {
+        unrestricted_server(
+            control,
+            Arc::new(OneDevice(device("door-1", "Front door", "lock"))),
+        )
+    }
+
+    fn unlock_door() -> SetDeviceStateParams {
+        SetDeviceStateParams {
+            device_id: "door-1".into(),
+            locked: Some(false),
+            ..Default::default()
+        }
+    }
+
+    fn turn(session: &str, turn: u64) -> UnlockCaller {
+        UnlockCaller::Turn {
+            session: session.into(),
+            turn,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_conversation_unlocks_a_door_only_after_the_person_answers() {
+        use pond_core::user_data::domain::profile::ProfileScope;
+        let control = Arc::new(LockRecorder::default());
+        let server = door_server(control.clone());
+        let meta = RequestMetaObject::new();
+        let ask = |caller: UnlockCaller| {
+            let server = server.clone();
+            let meta = meta.clone();
+            async move {
+                let result = server
+                    .run_set_device_state(
+                        &meta,
+                        &ProfileScope::Household,
+                        None,
+                        &caller,
+                        unlock_door(),
+                    )
+                    .await
+                    .unwrap();
+                format!("{:?}", result.content)
+            }
+        };
+
+        let first = ask(turn("unlock-test-answer", 1)).await;
+        assert!(first.contains("needs the person's go-ahead"), "{first}");
+        let again = ask(turn("unlock-test-answer", 1)).await;
+        assert!(again.contains("new message"), "{again}");
+        assert_eq!(
+            control.unlocks(),
+            0,
+            "nothing unlocks before the person answers"
+        );
+
+        let answered = ask(turn("unlock-test-answer", 2)).await;
+        assert!(answered.contains("locked=false"), "{answered}");
+        assert_eq!(control.unlocks(), 1);
+    }
+
+    #[tokio::test]
+    async fn nobody_present_never_unlocks_a_door_but_may_lock_it() {
+        use pond_core::user_data::domain::profile::ProfileScope;
+        let control = Arc::new(LockRecorder::default());
+        let server = door_server(control.clone());
+        let meta = RequestMetaObject::new();
+        for _ in 0..2 {
+            let refused = server
+                .run_set_device_state(
+                    &meta,
+                    &ProfileScope::Household,
+                    None,
+                    &UnlockCaller::Unattended,
+                    unlock_door(),
+                )
+                .await
+                .unwrap();
+            let text = format!("{:?}", refused.content);
+            assert!(text.contains("cannot unlock a door"), "{text}");
+        }
+        assert_eq!(control.unlocks(), 0);
+
+        server
+            .run_set_device_state(
+                &meta,
+                &ProfileScope::Household,
+                None,
+                &UnlockCaller::Unattended,
+                SetDeviceStateParams {
+                    device_id: "door-1".into(),
+                    locked: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            *control.locks.lock().unwrap(),
+            vec![true],
+            "locking needs no go-ahead"
         );
     }
 }

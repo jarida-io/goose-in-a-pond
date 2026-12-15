@@ -5,6 +5,7 @@
 
 use crate::shared::domain::orchestration::DelegationAuthority;
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock, Weak};
 use tokio_util::sync::CancellationToken;
 
@@ -17,6 +18,7 @@ pub const MAX_TRACKED_TURNS: usize = 64;
 struct TurnEntry {
     authority: DelegationAuthority,
     cancel: CancellationToken,
+    serial: u64,
 }
 
 #[derive(Default)]
@@ -29,6 +31,7 @@ struct Entries {
 #[derive(Default)]
 pub struct TurnAuthorityRegistry {
     entries: RwLock<Entries>,
+    next_serial: AtomicU64,
 }
 
 impl TurnAuthorityRegistry {
@@ -46,7 +49,12 @@ impl TurnAuthorityRegistry {
     ) -> TurnAuthorityLease {
         {
             let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
-            let entry = TurnEntry { authority, cancel };
+            let serial = self.next_serial.fetch_add(1, Ordering::Relaxed) + 1;
+            let entry = TurnEntry {
+                authority,
+                cancel,
+                serial,
+            };
             if entries
                 .by_engine_session
                 .insert(engine_session_id.to_string(), entry)
@@ -77,6 +85,18 @@ impl TurnAuthorityRegistry {
             .by_engine_session
             .get(engine_session_id)
             .map(|entry| entry.authority.clone())
+    }
+
+    /// Which turn is live on this engine session: a number that grows with every published
+    /// turn, so a later turn of the same session always reads higher. `None` as for
+    /// [`authority_for_engine_session`](Self::authority_for_engine_session).
+    pub fn turn_serial(&self, engine_session_id: &str) -> Option<u64> {
+        self.entries
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .by_engine_session
+            .get(engine_session_id)
+            .map(|entry| entry.serial)
     }
 
     /// The live turn's token by GIAP session id, which is what a `TaskSpec` carries.
@@ -154,6 +174,31 @@ mod tests {
         assert_eq!(found.session_id(), "giap-1");
         assert_eq!(found.profile_scope(), &ProfileScope::Household);
         assert!(found.tool_groups().contains("giap-weather"));
+    }
+
+    #[test]
+    fn a_later_turn_of_the_same_session_reads_a_higher_serial() {
+        let registry = Arc::new(TurnAuthorityRegistry::new());
+        let first = registry.publish(
+            "goose-1",
+            authority("giap-1", ProfileScope::Household),
+            CancellationToken::new(),
+        );
+        let asked = registry
+            .turn_serial("goose-1")
+            .expect("a live turn has a serial");
+        drop(first);
+        assert_eq!(
+            registry.turn_serial("goose-1"),
+            None,
+            "an ended turn has none"
+        );
+        let _second = registry.publish(
+            "goose-1",
+            authority("giap-1", ProfileScope::Household),
+            CancellationToken::new(),
+        );
+        assert!(registry.turn_serial("goose-1").unwrap() > asked);
     }
 
     #[test]

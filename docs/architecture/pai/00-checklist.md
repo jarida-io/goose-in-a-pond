@@ -4388,3 +4388,18 @@ PAI milestone).** Design and decisions: [small-model-tools.md §8.11](../small-m
   A voice turn and a helper are never offered `show_pictures` (`SCREEN_ONLY_TOOLS`), so a voice
   turn's prefix differs from a text turn's from `show_pictures` on, the same way a withheld keyed
   tool's does.
+
+**2026-12-15 — PAI-2: unlocking a door needs the person's answer, in code (touches PAI-2; not a
+PAI milestone).**
+
+- **The lock half of P-outbound has a mechanism again.** Since 2026-09-10 the rule that unlocking a
+  door needs the person's go-ahead was prose on `set_device_state`'s description, and undo could
+  unlock a door. Now `user_data/services/unlock_go_ahead.rs :: UnlockHolds` decides it. In a
+  conversation the first unlock request only records a hold, and the unlock goes through on a
+  call from a later turn of the same session within two minutes. The turn is told apart by the
+  new `TurnAuthorityRegistry::turn_serial`, which the model cannot choose. A schedule, a direct
+  dispatch (reachable by any paired client and any MCP App iframe) and any call no live turn
+  accounts for never unlock. Undo never restores "unlocked". Locking needs no go-ahead.
+- **P-outbound stays regressed for everything else.** Sending, posting, publishing and deleting
+  through a connector still have no propose-then-confirm gate; this restores only the door. Alarms
+  have no control yet, so there is nothing to disarm.
