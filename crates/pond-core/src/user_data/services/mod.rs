@@ -40,4 +40,5 @@ pub mod redacting_memory_repository;
 pub mod reminder_proposal;
 pub mod screenshot_notes;
 pub mod suggestion;
+pub mod unlock_go_ahead;
 pub mod voice_match;
