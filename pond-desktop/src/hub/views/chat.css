@@ -631,6 +631,36 @@
   cursor: default;
 }
 
+/* A reply's correction: the one-line box a thumbs down opens, then what Goose learnt from it. */
+.ch-correction {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  padding-left: 2px;
+}
+.ch-correction__input {
+  flex: 1 1 240px;
+  min-width: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--color-surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 5px 10px;
+}
+.ch-correction__note {
+  font-size: 12px;
+  color: var(--mut);
+}
+.ch-correction__error {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--color-destructive);
+}
+
 /* PAI-4 P7b — context-window pressure note + manual compaction control.
    Deliberately quieter than an alert: a filling window is normal, and the
    refusal note that usually follows the button is information, not a failure. */
