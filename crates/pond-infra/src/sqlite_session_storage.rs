@@ -6,8 +6,8 @@ use pond_core::models::domain::image_limits::extension_for_mime;
 use pond_core::models::domain::message::{ChatMessage, ImageAttachment, Role, ToolCallRecord};
 use pond_core::user_data::domain::message_note::MessageNote;
 use pond_core::user_data::domain::session::{
-    CutTurn, ExtractionCursor, IdentificationSource, MessageAttachment, Session, SessionIdentity,
-    SessionMessage, SessionSurface,
+    CutTurn, ExtractionCursor, IdentificationSource, KeptLesson, MessageAttachment,
+    ReplyCorrection, Session, SessionIdentity, SessionMessage, SessionSurface,
 };
 use pond_core::user_data::ports::session_storage::{SessionStorage, SessionStorageError};
 use sqlx::{Pool, Row, Sqlite};
@@ -44,7 +44,16 @@ struct MessageRow {
     reasoning_tokens: Option<i64>,
     liked: Option<i64>,
     note_json: Option<String>,
+    correction: Option<String>,
+    lesson_id: Option<String>,
+    lesson: Option<String>,
 }
+
+/// A message row's columns; `lesson` is read live, so a lesson removed since reads as none.
+const MESSAGE_COLUMNS: &str = "id, session_id, role, content, tool_call_id, tool_calls_json, \
+     created_at, prompt_tokens, completion_tokens, reasoning_tokens, liked, note_json, correction, \
+     lesson_id, (SELECT text FROM agent_notes WHERE agent_notes.id = session_messages.lesson_id) \
+     AS lesson";
 
 // ── Conversion helpers ────────────────────────────────────────────────────────
 
@@ -129,6 +138,13 @@ impl TryFrom<MessageRow> for SessionMessage {
             completion_tokens: r.completion_tokens.map(|v| v as u32),
             reasoning_tokens: r.reasoning_tokens.map(|v| v as u32),
             liked: r.liked.map(|v| v != 0),
+            correction: r.correction.map(|text| ReplyCorrection {
+                text,
+                lesson: r
+                    .lesson_id
+                    .zip(r.lesson)
+                    .map(|(id, text)| KeptLesson { id, text }),
+            }),
             note: MessageNote::from_stored(r.note_json.as_deref()),
         })
     }
@@ -785,13 +801,11 @@ impl SessionStorage for SqliteSessionStorage {
     ) -> Result<Vec<SessionMessage>, SessionStorageError> {
         self.get_session(session_id).await?; // guard: session must exist
 
-        let rows = sqlx::query_as::<_, MessageRow>(
-            "SELECT id, session_id, role, content, tool_call_id, tool_calls_json, created_at, \
-             prompt_tokens, completion_tokens, reasoning_tokens, liked, note_json \
-             FROM session_messages \
+        let rows = sqlx::query_as::<_, MessageRow>(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM session_messages \
              WHERE session_id = ? \
-             ORDER BY created_at ASC, rowid ASC",
-        )
+             ORDER BY created_at ASC, rowid ASC"
+        ))
         .bind(session_id)
         .fetch_all(&self.pool)
         .await
@@ -1011,14 +1025,12 @@ impl SessionStorage for SqliteSessionStorage {
     ) -> Result<Vec<SessionMessage>, SessionStorageError> {
         self.get_session(session_id).await?; // guard: session must exist
 
-        let rows = sqlx::query_as::<_, MessageRow>(
-            "SELECT id, session_id, role, content, tool_call_id, tool_calls_json, created_at, \
-             prompt_tokens, completion_tokens, reasoning_tokens, liked, note_json \
-             FROM session_messages \
+        let rows = sqlx::query_as::<_, MessageRow>(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM session_messages \
              WHERE session_id = ? \
              ORDER BY created_at ASC, rowid ASC \
-             LIMIT ? OFFSET ?",
-        )
+             LIMIT ? OFFSET ?"
+        ))
         .bind(session_id)
         .bind(limit as i64)
         .bind(offset as i64)
@@ -1037,14 +1049,12 @@ impl SessionStorage for SqliteSessionStorage {
         self.get_session(session_id).await?; // guard: session must exist
 
         // Fetch newest-first, then reverse to return chronological order.
-        let rows = sqlx::query_as::<_, MessageRow>(
-            "SELECT id, session_id, role, content, tool_call_id, tool_calls_json, created_at, \
-             prompt_tokens, completion_tokens, reasoning_tokens, liked, note_json \
-             FROM session_messages \
+        let rows = sqlx::query_as::<_, MessageRow>(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM session_messages \
              WHERE session_id = ? \
              ORDER BY created_at DESC, rowid DESC \
-             LIMIT ?",
-        )
+             LIMIT ?"
+        ))
         .bind(session_id)
         .bind(limit as i64)
         .fetch_all(&self.pool)
@@ -1312,6 +1322,36 @@ impl SessionStorage for SqliteSessionStorage {
         .await
         .map_err(|e| SessionStorageError::StorageError(e.to_string()))?;
 
+        if result.rows_affected() == 0 {
+            return Err(SessionStorageError::MessageNotFound(message_id.to_string()));
+        }
+        Ok(())
+    }
+
+    async fn set_message_correction(
+        &self,
+        session_id: &str,
+        message_id: &str,
+        correction: Option<&str>,
+        lesson_id: Option<&str>,
+        by: Option<&str>,
+    ) -> Result<(), SessionStorageError> {
+        // Clearing the correction leaves the vote as it was.
+        let result = sqlx::query(
+            "UPDATE session_messages SET correction = ?1, lesson_id = ?2, \
+             liked = CASE WHEN ?1 IS NULL THEN liked ELSE 0 END, \
+             feedback_by = CASE WHEN ?1 IS NULL THEN feedback_by ELSE ?3 END, \
+             feedback_at = CASE WHEN ?1 IS NULL THEN feedback_at ELSE datetime('now') END \
+             WHERE id = ?4 AND session_id = ?5",
+        )
+        .bind(correction)
+        .bind(lesson_id)
+        .bind(by)
+        .bind(message_id)
+        .bind(session_id)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| SessionStorageError::StorageError(e.to_string()))?;
         if result.rows_affected() == 0 {
             return Err(SessionStorageError::MessageNotFound(message_id.to_string()));
         }
@@ -1658,6 +1698,74 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(voter().await.0, None, "a removed member's id outlived them");
+    }
+
+    #[tokio::test]
+    async fn a_correction_reads_back_with_its_lesson_while_the_lesson_is_kept() {
+        let (s, _tmp) = make_storage().await;
+        insert_profile(&s, "amina").await;
+        s.create_session("sess-1".to_string()).await.unwrap();
+        s.add_message(
+            "sess-1".to_string(),
+            SessionMessage::new(
+                "m1".to_string(),
+                "sess-1".to_string(),
+                ChatMessage::assistant("Turning on the living room TV."),
+            ),
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO agent_notes (id, profile_id, kind, text, created_at) \
+             VALUES ('l1', 'amina', 'lesson', 'The TV is the bedroom one.', datetime('now'))",
+        )
+        .execute(&s.pool)
+        .await
+        .unwrap();
+        let read = || async { s.get_messages("sess-1").await.unwrap().remove(0) };
+
+        s.set_message_correction(
+            "sess-1",
+            "m1",
+            Some("the bedroom one"),
+            Some("l1"),
+            Some("amina"),
+        )
+        .await
+        .unwrap();
+        let message = read().await;
+        assert_eq!(message.liked, Some(false), "a correction is a down vote");
+        assert_eq!(
+            message.correction,
+            Some(ReplyCorrection {
+                text: "the bedroom one".into(),
+                lesson: Some(KeptLesson {
+                    id: "l1".into(),
+                    text: "The TV is the bedroom one.".into(),
+                }),
+            })
+        );
+
+        sqlx::query("DELETE FROM agent_notes WHERE id = 'l1'")
+            .execute(&s.pool)
+            .await
+            .unwrap();
+        let correction = read().await.correction.unwrap();
+        assert_eq!(
+            correction.lesson, None,
+            "a removed lesson still read as kept"
+        );
+
+        s.set_message_correction("sess-1", "m1", None, None, None)
+            .await
+            .unwrap();
+        let message = read().await;
+        assert_eq!(message.correction, None);
+        assert_eq!(
+            message.liked,
+            Some(false),
+            "undoing a correction changed the vote"
+        );
     }
 
     #[tokio::test]
