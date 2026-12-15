@@ -156,6 +156,13 @@ jobs:
       - name: Fetch locked dependencies
         run: cargo fetch --locked
 
+      # The hosted Ubuntu 24.04 image forbids unprivileged user namespaces through AppArmor, so
+      # Chrome exits at start with "No usable sandbox", and page_render's real-browser test reads
+      # an empty page. Lift that on this throwaway runner rather than run Chrome with
+      # --no-sandbox: the pond renders untrusted pages, and its sandbox stays on everywhere.
+      - name: Let Chrome use its sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: cargo fmt
         run: cargo fmt --check
 
