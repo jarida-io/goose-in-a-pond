@@ -357,11 +357,13 @@ pub trait SessionStorage: Send + Sync {
     }
 
     /// Set a message's training vote: `Some(true)` accept, `Some(false)` exclude, `None` clear.
+    /// `by` is the member who voted, when known.
     async fn set_message_feedback(
         &self,
         _session_id: &str,
         _message_id: &str,
         _liked: Option<bool>,
+        _by: Option<&str>,
     ) -> Result<(), SessionStorageError> {
         Err(SessionStorageError::General(
             "message feedback is not supported by this SessionStorage adapter".to_string(),

@@ -5464,6 +5464,9 @@ async fn set_message_feedback_handler(
             Json(json!({"error": missing.to_string()})),
         ));
     }
+    let voter = crate::me::caller_member(&state, principal.as_ref())
+        .await
+        .ok();
     let Json(req) = body.map_err(|e| {
         (
             StatusCode::BAD_REQUEST,
@@ -5473,7 +5476,7 @@ async fn set_message_feedback_handler(
 
     state
         .session_storage
-        .set_message_feedback(&session_id, &message_id, req.liked)
+        .set_message_feedback(&session_id, &message_id, req.liked, voter.as_deref())
         .await
         .map_err(|e| {
             let status = match &e {

@@ -1298,15 +1298,19 @@ impl SessionStorage for SqliteSessionStorage {
         session_id: &str,
         message_id: &str,
         liked: Option<bool>,
+        by: Option<&str>,
     ) -> Result<(), SessionStorageError> {
-        let result =
-            sqlx::query("UPDATE session_messages SET liked = ? WHERE id = ? AND session_id = ?")
-                .bind(liked.map(|v| v as i64))
-                .bind(message_id)
-                .bind(session_id)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| SessionStorageError::StorageError(e.to_string()))?;
+        let result = sqlx::query(
+            "UPDATE session_messages SET liked = ?, feedback_by = ?, feedback_at = datetime('now') \
+             WHERE id = ? AND session_id = ?",
+        )
+        .bind(liked.map(|v| v as i64))
+        .bind(by)
+        .bind(message_id)
+        .bind(session_id)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| SessionStorageError::StorageError(e.to_string()))?;
 
         if result.rows_affected() == 0 {
             return Err(SessionStorageError::MessageNotFound(message_id.to_string()));
@@ -1600,12 +1604,12 @@ mod tests {
         .await
         .unwrap();
 
-        s.set_message_feedback("sess-1", "m1", Some(true))
+        s.set_message_feedback("sess-1", "m1", Some(true), None)
             .await
             .unwrap();
         assert_eq!(s.get_messages("sess-1").await.unwrap()[0].liked, Some(true));
 
-        s.set_message_feedback("sess-1", "m1", Some(false))
+        s.set_message_feedback("sess-1", "m1", Some(false), None)
             .await
             .unwrap();
         assert_eq!(
@@ -1613,8 +1617,47 @@ mod tests {
             Some(false)
         );
 
-        s.set_message_feedback("sess-1", "m1", None).await.unwrap();
+        s.set_message_feedback("sess-1", "m1", None, None)
+            .await
+            .unwrap();
         assert_eq!(s.get_messages("sess-1").await.unwrap()[0].liked, None);
+    }
+
+    #[tokio::test]
+    async fn a_vote_keeps_who_gave_it_until_they_leave_the_household() {
+        let (s, _tmp) = make_storage().await;
+        insert_profile(&s, "amina").await;
+        s.create_session("sess-1".to_string()).await.unwrap();
+        s.add_message(
+            "sess-1".to_string(),
+            SessionMessage::new(
+                "m1".to_string(),
+                "sess-1".to_string(),
+                ChatMessage::assistant("Hi"),
+            ),
+        )
+        .await
+        .unwrap();
+        s.set_message_feedback("sess-1", "m1", Some(false), Some("amina"))
+            .await
+            .unwrap();
+        let voter = || async {
+            sqlx::query_as::<_, (Option<String>, Option<String>)>(
+                "SELECT feedback_by, feedback_at FROM session_messages WHERE id = 'm1'",
+            )
+            .fetch_one(&s.pool)
+            .await
+            .unwrap()
+        };
+        let (by, at) = voter().await;
+        assert_eq!(by.as_deref(), Some("amina"));
+        assert!(at.is_some(), "a vote is stamped with when it was given");
+
+        sqlx::query("DELETE FROM profiles WHERE id = 'amina'")
+            .execute(&s.pool)
+            .await
+            .unwrap();
+        assert_eq!(voter().await.0, None, "a removed member's id outlived them");
     }
 
     #[tokio::test]
@@ -1622,7 +1665,7 @@ mod tests {
         let (s, _tmp) = make_storage().await;
         s.create_session("sess-1".to_string()).await.unwrap();
         assert!(matches!(
-            s.set_message_feedback("sess-1", "missing", Some(true))
+            s.set_message_feedback("sess-1", "missing", Some(true), None)
                 .await,
             Err(SessionStorageError::MessageNotFound(_))
         ));
