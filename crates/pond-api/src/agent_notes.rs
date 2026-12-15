@@ -20,7 +20,7 @@ use pond_core::user_data::domain::profile::ProfileScope;
 use crate::me::{caller_member, failure, server_error, Failure};
 use crate::AppState;
 
-fn repo(state: &AppState) -> Arc<dyn AgentNotesRepository> {
+pub(crate) fn repo(state: &AppState) -> Arc<dyn AgentNotesRepository> {
     Arc::new(pond_infra::sqlite_agent_notes::SqliteAgentNotes::new(
         state.db.system.clone(),
     ))
