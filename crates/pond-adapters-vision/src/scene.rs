@@ -27,6 +27,11 @@ const REFRESH_AFTER: Duration = Duration::from_secs(120);
 /// Smallest and largest region, as a share of the picture, that can be a parcel left behind.
 const MIN_REGION: f64 = 0.002;
 const MAX_REGION: f64 = 0.25;
+/// A region reaching across this share of the picture's height or width is a curtain, a door or
+/// a moved piece of furniture, not something left on the floor.
+const SPAN: f32 = 0.9;
+/// Candidates taken from one visit at most: each costs a look by the picture model.
+const MAX_PER_VISIT: usize = 3;
 /// A change over more of the picture than this is the light or the camera.
 const WHOLESALE: f64 = 0.35;
 /// Share of a left parcel's cells back to how they were before that means it has gone.
@@ -125,49 +130,48 @@ impl SceneWatch {
                 .map(|(now, was)| now.abs_diff(*was) > CELL_DELTA)
                 .collect();
             let share = changed.iter().filter(|c| **c).count() as f64 / grid.len() as f64;
-            let found = (share <= WHOLESALE)
-                .then(|| largest_region(&changed, w))
-                .flatten()
-                .map(|region| (region.len() as f64 / grid.len() as f64, region));
-            match found {
-                Some((area, region)) if (MIN_REGION..=MAX_REGION).contains(&area) => {
-                    self.next_id += 1;
-                    let id = self.next_id;
+            if share > WHOLESALE {
+                tracing::info!(kind = "scene_checked", outcome = "wholesale", share, "the whole scene changed after a visit: light or the camera; the reference moves on");
+            } else {
+                let mut candidates = 0;
+                let mut looked = 0;
+                for region in regions(&changed, w) {
+                    let area = region.len() as f64 / grid.len() as f64;
+                    if area < MIN_REGION {
+                        break;
+                    }
+                    looked += 1;
                     let bbox = bounds(&region, w, grid.len() / w);
-                    tracing::info!(
-                        kind = "scene_checked",
-                        outcome = "candidate",
-                        share,
-                        area,
-                        parcel = id,
-                        x = bbox.x,
-                        y = bbox.y,
-                        w = bbox.w,
-                        h = bbox.h,
-                        "the scene after a visit holds something new"
-                    );
-                    let before = region.iter().map(|&cell| (cell, reference[cell])).collect();
-                    self.left.push(LeftThing { id, before });
-                    changes.push(SceneChange::Left { id, bbox });
-                }
-                Some((area, _)) => {
-                    let outcome = if area < MIN_REGION {
-                        "too_small"
-                    } else {
+                    let outcome = if area > MAX_REGION {
                         "too_large"
+                    } else if bbox.w >= SPAN || bbox.h >= SPAN {
+                        "spans_the_picture"
+                    } else if candidates >= MAX_PER_VISIT {
+                        "over_the_limit"
+                    } else {
+                        "candidate"
                     };
                     tracing::info!(
                         kind = "scene_checked",
                         outcome,
                         share,
                         area,
-                        "the scene after a visit changed, but not like a parcel"
+                        x = bbox.x,
+                        y = bbox.y,
+                        w = bbox.w,
+                        h = bbox.h,
+                        "a region changed after a visit"
                     );
+                    if outcome == "candidate" {
+                        candidates += 1;
+                        self.next_id += 1;
+                        let id = self.next_id;
+                        let before = region.iter().map(|&cell| (cell, reference[cell])).collect();
+                        self.left.push(LeftThing { id, before });
+                        changes.push(SceneChange::Left { id, bbox });
+                    }
                 }
-                None if share > WHOLESALE => {
-                    tracing::info!(kind = "scene_checked", outcome = "wholesale", share, "the whole scene changed after a visit: light or the camera; the reference moves on");
-                }
-                None => {
+                if looked == 0 {
                     tracing::info!(
                         kind = "scene_checked",
                         outcome = "unchanged",
@@ -196,11 +200,11 @@ fn share_changed(a: &[u8], b: &[u8], delta: u8) -> f64 {
         / a.len() as f64
 }
 
-/// The cells of the largest 4-connected region of changed cells.
-fn largest_region(changed: &[bool], w: usize) -> Option<Vec<usize>> {
+/// Every 4-connected region of changed cells, largest first.
+fn regions(changed: &[bool], w: usize) -> Vec<Vec<usize>> {
     let h = changed.len() / w;
     let mut seen = vec![false; changed.len()];
-    let mut best: Option<Vec<usize>> = None;
+    let mut found = Vec::new();
     for start in 0..changed.len() {
         if !changed[start] || seen[start] {
             continue;
@@ -224,11 +228,10 @@ fn largest_region(changed: &[bool], w: usize) -> Option<Vec<usize>> {
                 }
             }
         }
-        if best.as_ref().is_none_or(|b| region.len() > b.len()) {
-            best = Some(region);
-        }
+        found.push(region);
     }
-    best
+    found.sort_by_key(|region| std::cmp::Reverse(region.len()));
+    found
 }
 
 /// The box around `cells`, as fractions of a `w`×`h` grid.
@@ -431,5 +434,62 @@ mod tests {
             wall.is_empty(),
             "half the picture is not a parcel: {wall:?}"
         );
+    }
+
+    #[test]
+    fn two_things_left_in_one_visit_are_two_candidates() {
+        let mut watch = SceneWatch::default();
+        let t0 = Instant::now();
+        frames(&mut watch, t0, 6, &scene(100), false);
+        frames(
+            &mut watch,
+            t0 + Duration::from_secs(6),
+            2,
+            &scene(100),
+            true,
+        );
+        let mut both = with_block(100, 5, 28, 5, 5, 200);
+        for row in 20..25 {
+            for col in 50..56 {
+                both[row * W + col] = 20;
+            }
+        }
+        let found = frames(&mut watch, t0 + Duration::from_secs(8), 25, &both, false);
+        let lefts = found
+            .iter()
+            .filter(|c| matches!(c, SceneChange::Left { .. }))
+            .count();
+        assert_eq!(lefts, 2, "{found:?}");
+    }
+
+    #[test]
+    fn a_curtain_moved_beside_a_parcel_does_not_hide_the_parcel() {
+        let mut watch = SceneWatch::default();
+        let t0 = Instant::now();
+        frames(&mut watch, t0, 6, &scene(100), false);
+        frames(
+            &mut watch,
+            t0 + Duration::from_secs(6),
+            2,
+            &scene(100),
+            true,
+        );
+        // A strip the whole height of the picture (bigger than the parcel), and a parcel.
+        let mut moved = with_block(100, 12, 0, 6, H, 30);
+        for row in 30..34 {
+            for col in 40..44 {
+                moved[row * W + col] = 200;
+            }
+        }
+        let found = frames(&mut watch, t0 + Duration::from_secs(8), 25, &moved, false);
+        let boxes: Vec<FractionBox> = found
+            .iter()
+            .filter_map(|c| match c {
+                SceneChange::Left { bbox, .. } => Some(*bbox),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(boxes.len(), 1, "only the parcel: {found:?}");
+        assert!((boxes[0].x - 40.0 / 64.0).abs() < 1e-6, "{boxes:?}");
     }
 }
