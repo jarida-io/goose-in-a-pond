@@ -357,14 +357,31 @@ pub trait SessionStorage: Send + Sync {
     }
 
     /// Set a message's training vote: `Some(true)` accept, `Some(false)` exclude, `None` clear.
+    /// `by` is the member who voted, when known.
     async fn set_message_feedback(
         &self,
         _session_id: &str,
         _message_id: &str,
         _liked: Option<bool>,
+        _by: Option<&str>,
     ) -> Result<(), SessionStorageError> {
         Err(SessionStorageError::General(
             "message feedback is not supported by this SessionStorage adapter".to_string(),
+        ))
+    }
+
+    /// Keep a correction on a reply, or clear it with `None`. A correction is also a down vote,
+    /// given by `by`; `lesson_id` is the lesson it became.
+    async fn set_message_correction(
+        &self,
+        _session_id: &str,
+        _message_id: &str,
+        _correction: Option<&str>,
+        _lesson_id: Option<&str>,
+        _by: Option<&str>,
+    ) -> Result<(), SessionStorageError> {
+        Err(SessionStorageError::General(
+            "reply corrections are not supported by this SessionStorage adapter".to_string(),
         ))
     }
 

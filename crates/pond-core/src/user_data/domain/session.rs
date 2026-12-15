@@ -22,9 +22,27 @@ pub struct SessionMessage {
     /// Training feedback from the like/dislike UI; `Some(false)` excludes the row from training.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub liked: Option<bool>,
+    /// The one-line correction a member gave this reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correction: Option<ReplyCorrection>,
     /// Where the pond's own message came from, what the turn set, a suggestion's offer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<MessageNote>,
+}
+
+/// What a member said a reply got wrong, and the lesson Goose kept from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplyCorrection {
+    pub text: String,
+    /// `None` once the lesson is gone, undone or dropped to make room for newer ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lesson: Option<KeptLesson>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptLesson {
+    pub id: String,
+    pub text: String,
 }
 
 impl SessionMessage {
@@ -38,6 +56,7 @@ impl SessionMessage {
             completion_tokens: None,
             reasoning_tokens: None,
             liked: None,
+            correction: None,
             note: None,
         }
     }

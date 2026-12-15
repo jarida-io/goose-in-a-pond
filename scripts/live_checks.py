@@ -1763,6 +1763,83 @@ def section_delivery_after_restart():
     expect("after a restart, the pairing lock", code, 200, body, ("is still on", lambda b: b.get("locked") is True))
 
 
+# ── A reply's correction, kept as one of Goose's lessons ──────────────────────
+
+_CORRECTION_SESSION = "live-correction"
+_CORRECTED_REPLY = "live-corrected-reply"
+_CORRECTION = "/api/v1/sessions/%s/messages/%s/correction" % (_CORRECTION_SESSION, _CORRECTED_REPLY)
+
+
+def _correction_shown():
+    code, body = call("GET", "/api/v1/sessions/%s/messages" % _CORRECTION_SESSION)
+    rows = body.get("messages", body) if isinstance(body, dict) else body
+    ours = next((m for m in rows or [] if isinstance(m, dict) and m.get("id") == _CORRECTED_REPLY), None)
+    return code, (ours or {}).get("correction")
+
+
+def _lessons_kept():
+    con = db()
+    try:
+        return [r[0] for r in con.execute("SELECT text FROM agent_notes WHERE kind = 'lesson'")]
+    finally:
+        con.close()
+
+
+def section_reply_corrections():
+    """Migration 0122 on a real file: a correction becomes a lesson the reply shows."""
+    print("\n=== a reply's correction becomes a lesson ===")
+    con = db()
+    try:
+        columns = {r[1] for r in con.execute("PRAGMA table_info(session_messages)")}
+        for column in ("feedback_by", "feedback_at", "correction", "lesson_id"):
+            check("session_messages.%s present" % column, column in columns, str(sorted(columns)))
+        con.execute(
+            "INSERT OR REPLACE INTO sessions (id, title, created_at, updated_at) "
+            "VALUES (?, 'live correction', datetime('now'), datetime('now'))",
+            (_CORRECTION_SESSION,),
+        )
+        for mid, role, content in (
+            ("live-correction-ask", "user", "Turn on the TV"),
+            (_CORRECTED_REPLY, "assistant", "Turning on the living room TV."),
+        ):
+            con.execute(
+                "INSERT OR REPLACE INTO session_messages (id, session_id, role, content, created_at) "
+                "VALUES (?, ?, ?, ?, datetime('now'))",
+                (mid, _CORRECTION_SESSION, role, content),
+            )
+        con.commit()
+    finally:
+        con.close()
+
+    lesson = 'When asked "Turn on the TV": not that TV, the bedroom one'
+    code, body = call("PUT", _CORRECTION, {"text": "not that TV, the bedroom one"})
+    expect(
+        "correcting a reply", code, 200, body,
+        ("keeps a lesson quoting the request",
+         lambda b: (b.get("correction") or {}).get("lesson", {}).get("text") == lesson),
+    )
+    check("the lesson is one of Goose's", _lessons_kept().count(lesson) == 1, str(_lessons_kept()))
+    code, shown = _correction_shown()
+    check("the reply shows its lesson", code == 200 and (shown or {}).get("lesson", {}).get("text") == lesson,
+          "HTTP %s %s" % (code, shown))
+    code, body = call("PUT", "/api/v1/sessions/%s/messages/live-correction-ask/correction" % _CORRECTION_SESSION,
+                      {"text": "wrong"})
+    expect("a member's own words are not corrected", code, 422, body)
+
+
+def section_reply_corrections_after_restart():
+    print("\n=== a reply's correction, after a restart ===")
+    code, shown = _correction_shown()
+    check("after a restart, the reply still shows its lesson",
+          code == 200 and bool((shown or {}).get("lesson")), "HTTP %s %s" % (code, shown))
+    code, body = call("DELETE", _CORRECTION)
+    expect("undoing the correction", code, 204, body)
+    check("undoing takes the lesson away",
+          not any("bedroom one" in text for text in _lessons_kept()), str(_lessons_kept()))
+    code, shown = _correction_shown()
+    check("the reply no longer shows a correction", code == 200 and shown is None, "HTTP %s %s" % (code, shown))
+
+
 # ── The household's notification history ──────────────────────────────────────
 
 def section_notification_history(label="the notice history", after_pairing=False):
@@ -2479,6 +2556,7 @@ def main():
         section_vision_after_restart()
         section_notification_history("the notice history after a restart", after_pairing=True)
         section_delivery_after_restart()
+        section_reply_corrections_after_restart()
     else:
         section_schema()
         jerry, liz = section_identity()
@@ -2504,6 +2582,7 @@ def main():
         section_reminders_surface()
         section_notification_history()
         section_delivery_and_conversations()
+        section_reply_corrections()
         section_vision()
         # Last: it moves the chat model to a local one for a moment, and puts it back.
         section_picture_support()

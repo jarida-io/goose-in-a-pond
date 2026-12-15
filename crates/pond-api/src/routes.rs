@@ -793,6 +793,7 @@ pub fn api_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
                 .delete(delete_profile_threshold_handler),
         )
         .merge(crate::me::routes())
+        .merge(crate::reply_corrections::routes())
         .merge(crate::browser::routes())
         .route("/faces/debug/pairwise", get(face_pairwise_debug))
         .route("/faces/debug/eval", get(face_eval_debug))
@@ -5452,10 +5453,21 @@ struct MessageFeedbackRequest {
 /// Set or clear the like/dislike training-feedback flag on one message.
 async fn set_message_feedback_handler(
     State(state): State<Arc<AppState>>,
+    principal: Option<axum::Extension<pond_core::security::ports::policy::Principal>>,
     Path((session_id, message_id)): Path<(String, String)>,
     body: Result<Json<MessageFeedbackRequest>, JsonRejection>,
 ) -> Result<StatusCode, (StatusCode, Json<Value>)> {
     use pond_core::user_data::ports::session_storage::SessionStorageError;
+    if !caller_may_read_session(&state, principal.as_ref(), &session_id).await {
+        let missing = SessionStorageError::SessionNotFound(session_id);
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": missing.to_string()})),
+        ));
+    }
+    let voter = crate::me::caller_member(&state, principal.as_ref())
+        .await
+        .ok();
     let Json(req) = body.map_err(|e| {
         (
             StatusCode::BAD_REQUEST,
@@ -5465,7 +5477,7 @@ async fn set_message_feedback_handler(
 
     state
         .session_storage
-        .set_message_feedback(&session_id, &message_id, req.liked)
+        .set_message_feedback(&session_id, &message_id, req.liked, voter.as_deref())
         .await
         .map_err(|e| {
             let status = match &e {
@@ -5508,7 +5520,7 @@ async fn refuse_another_members_session(
     ))
 }
 
-async fn caller_may_read_session(
+pub(crate) async fn caller_may_read_session(
     state: &Arc<AppState>,
     principal: Option<&axum::Extension<pond_core::security::ports::policy::Principal>>,
     session_id: &str,
@@ -5613,6 +5625,9 @@ async fn get_session_messages(
                 "created_at": m.created_at.to_rfc3339(),
                 "liked": m.liked,
             });
+            if let Some(correction) = &m.correction {
+                obj["correction"] = json!(correction);
+            }
             if let Some(tc_id) = &m.message.tool_call_id {
                 obj["tool_call_id"] = json!(tc_id);
             }

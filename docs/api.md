@@ -289,6 +289,8 @@ coordinates (`kind=location_from_phone`, `kind=weather_place`).
 | GET | /sessions/{session_id}/messages | token +onb | | Messages, paged |
 | DELETE | /sessions/{session_id}/messages/{message_id} | token +onb | | Delete a message and every later one |
 | PUT | /sessions/{session_id}/messages/{message_id}/feedback | token +onb | | Like, dislike or clear |
+| PUT | /sessions/{session_id}/messages/{message_id}/correction | token +onb | | Correct a reply in one line; Goose keeps it as a lesson |
+| DELETE | /sessions/{session_id}/messages/{message_id}/correction | token +onb | | Undo a correction and its lesson |
 | POST | /sessions/{session_id}/messages/{message_id}/offer | token +onb | | Take or pass over the suggestion a message offers |
 | GET | /sessions/{session_id}/attachments/{attachment_id} | token +onb | | Raw bytes of one chat image |
 | POST | /sessions/{session_id}/compact | token +onb | | Compact this session now |
@@ -1089,9 +1091,11 @@ All chat history lives in `pond_system.db`.
 | `GET /sessions` | `?surface=here,goose` (optional) | `{sessions: [{id, title, preview, message_count, total_prompt_tokens, total_completion_tokens, model_name, surface, started_here, created_at, updated_at}]}` |
 | `PATCH /sessions/{session_id}` | `{title}` | `{session_id, title}` |
 | `DELETE /sessions/{session_id}` | | `204`, also for a missing session |
-| `GET /sessions/{session_id}/messages` | `?limit=` (default 100, max 500), `?offset=` | `{messages: [...]}`. Without `offset`, the newest `limit`; with it, oldest-first from `offset` |
+| `GET /sessions/{session_id}/messages` | `?limit=` (default 100, max 500), `?offset=` | `{messages: [...]}`. Without `offset`, the newest `limit`; with it, oldest-first from `offset`. A corrected reply carries `correction: {text, lesson?}`; `lesson` is absent once Goose no longer keeps it |
 | `DELETE /sessions/{session_id}/messages/{message_id}` | | `204`; the client then resubmits |
-| `PUT .../messages/{message_id}/feedback` | `{liked: true \| false \| null}` | `204` |
+| `PUT .../messages/{message_id}/feedback` | `{liked: true \| false \| null}` | `204`, recording the calling member; `404` for another member's conversation |
+| `PUT .../messages/{message_id}/correction` | `{text}` | `{correction: {text, lesson: {id, text}}}`. Also a down vote; replaces an earlier correction and its lesson. `400` for empty text, `422` for anything but Goose's reply, `404` for another member's conversation |
+| `DELETE .../messages/{message_id}/correction` | | `204`; the lesson goes, the vote stays |
 | `POST .../messages/{message_id}/offer` | `{take: bool}` | `{state: "done" \| "dismissed", prompt}`; `prompt` is what to send as the member's own turn, `null` when passed over. `409` with `state` once answered, `404` for a message with no offer |
 | `GET /sessions/{session_id}/attachments/{attachment_id}` | | Raw bytes, `Content-Type`, `Cache-Control: private, max-age=31536000, immutable`; `404` if the attachment is not this session's |
 | `POST /sessions/{session_id}/compact` | | `200` with `status` and `reason`; `404` only for an unknown session |
