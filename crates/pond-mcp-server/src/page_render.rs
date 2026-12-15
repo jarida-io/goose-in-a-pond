@@ -113,10 +113,20 @@ const STDERR_KEPT: usize = 8 * 1024;
 /// Longest reason taken from it.
 const REASON_CHARS: usize = 240;
 
-/// The last line the browser wrote to stderr, shortened, as the reason a render gave nothing.
+/// The browser's own reason a render gave nothing, shortened: its last `FATAL` log line, else
+/// its last `ERROR` line, else the last line it wrote. A crash ends stderr with a stack trace,
+/// whose last line says nothing.
 fn last_complaint(stderr: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(stderr);
-    let line = text.lines().map(str::trim).rfind(|l| !l.is_empty())?;
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let tagged = |tag: &str| lines.iter().rev().find(|l| l.contains(tag)).copied();
+    let line = tagged(":FATAL:")
+        .or_else(|| tagged(":ERROR:"))
+        .or_else(|| lines.last().copied())?;
     let start = line
         .char_indices()
         .rev()
@@ -452,6 +462,15 @@ mod tests {
             Some("[0101/000000.2:FATAL:zygote_host_impl_linux.cc(127)] No usable sandbox!")
         );
         assert_eq!(last_complaint(b"\n  \n"), None);
+        let crashed = b"[1:1:ERROR:bus.cc(407)] no D-Bus\n\
+            [1:1:FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox!\n\
+            #0 0x55d1 base::debug::CollectStackTrace()\n\
+            [end of stack trace]\n";
+        assert_eq!(
+            last_complaint(crashed).as_deref(),
+            Some("[1:1:FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox!"),
+            "a crash's reason is its FATAL line, not the end of its stack trace"
+        );
         let long = "x".repeat(REASON_CHARS * 2);
         assert_eq!(
             last_complaint(long.as_bytes()).unwrap().chars().count(),
