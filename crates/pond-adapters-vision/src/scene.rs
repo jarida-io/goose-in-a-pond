@@ -87,6 +87,10 @@ impl SceneWatch {
 
         let Some(mut reference) = self.reference.clone().filter(|r| r.len() == grid.len()) else {
             if still >= SETTLE {
+                tracing::info!(
+                    kind = "scene_reference",
+                    "the empty scene was taken as the reference"
+                );
                 self.reference = Some(grid.to_vec());
             }
             return changes;
@@ -121,21 +125,56 @@ impl SceneWatch {
                 .map(|(now, was)| now.abs_diff(*was) > CELL_DELTA)
                 .collect();
             let share = changed.iter().filter(|c| **c).count() as f64 / grid.len() as f64;
-            if share <= WHOLESALE {
-                if let Some(region) = largest_region(&changed, w) {
-                    let area = region.len() as f64 / grid.len() as f64;
-                    if (MIN_REGION..=MAX_REGION).contains(&area) {
-                        self.next_id += 1;
-                        let id = self.next_id;
-                        let bbox = bounds(&region, w, grid.len() / w);
-                        let before = region.iter().map(|&cell| (cell, reference[cell])).collect();
-                        self.left.push(LeftThing { id, before });
-                        changes.push(SceneChange::Left { id, bbox });
-                    }
+            let found = (share <= WHOLESALE)
+                .then(|| largest_region(&changed, w))
+                .flatten()
+                .map(|region| (region.len() as f64 / grid.len() as f64, region));
+            match found {
+                Some((area, region)) if (MIN_REGION..=MAX_REGION).contains(&area) => {
+                    self.next_id += 1;
+                    let id = self.next_id;
+                    let bbox = bounds(&region, w, grid.len() / w);
+                    tracing::info!(
+                        kind = "scene_checked",
+                        outcome = "candidate",
+                        share,
+                        area,
+                        parcel = id,
+                        "the scene after a visit holds something new"
+                    );
+                    let before = region.iter().map(|&cell| (cell, reference[cell])).collect();
+                    self.left.push(LeftThing { id, before });
+                    changes.push(SceneChange::Left { id, bbox });
+                }
+                Some((area, _)) => {
+                    let outcome = if area < MIN_REGION {
+                        "too_small"
+                    } else {
+                        "too_large"
+                    };
+                    tracing::info!(
+                        kind = "scene_checked",
+                        outcome,
+                        share,
+                        area,
+                        "the scene after a visit changed, but not like a parcel"
+                    );
+                }
+                None if share > WHOLESALE => {
+                    tracing::info!(kind = "scene_checked", outcome = "wholesale", share, "the whole scene changed after a visit: light or the camera; the reference moves on");
+                }
+                None => {
+                    tracing::info!(
+                        kind = "scene_checked",
+                        outcome = "unchanged",
+                        share,
+                        "the scene after a visit is as it was"
+                    );
                 }
             }
             self.reference = Some(grid.to_vec());
         } else if still >= REFRESH_AFTER {
+            tracing::debug!(kind = "scene_reference", "the empty scene was refreshed");
             self.reference = Some(grid.to_vec());
             self.still_since = Some(now);
         } else {
