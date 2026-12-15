@@ -80,6 +80,31 @@ pub fn tidy(text: &str) -> Result<String, NoteRefused> {
     }
 }
 
+/// Most of a member's request a lesson quotes, in characters.
+pub const REQUEST_QUOTED_CHARS: usize = 80;
+
+/// The lesson a member's correction of a reply becomes: what they had asked, then what they
+/// said was wrong, so a later conversation can match the same request.
+pub fn lesson_from_correction(
+    request: Option<&str>,
+    correction: &str,
+) -> Result<String, NoteRefused> {
+    let correction = tidy(correction)?;
+    let request = request
+        .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|text| !text.is_empty());
+    let Some(request) = request else {
+        return Ok(correction);
+    };
+    let quoted: String = request.chars().take(REQUEST_QUOTED_CHARS).collect();
+    let cut = if quoted.len() < request.len() {
+        "…"
+    } else {
+        ""
+    };
+    tidy(&format!("When asked \"{quoted}{cut}\": {correction}"))
+}
+
 /// Whether two notes say the same thing once case, spacing and the final stop are set aside.
 pub fn same_note(a: &str, b: &str) -> bool {
     let plain = |s: &str| {
@@ -144,6 +169,25 @@ mod tests {
         );
         assert_eq!(tidy("  \n "), Err(NoteRefused::Empty));
         assert_eq!(tidy(&"a".repeat(500)).unwrap().chars().count(), NOTE_CHARS);
+    }
+
+    #[test]
+    fn a_correction_becomes_a_lesson_quoting_the_request() {
+        assert_eq!(
+            lesson_from_correction(Some(" turn on\nthe TV "), "not that TV, the bedroom one"),
+            Ok("When asked \"turn on the TV\": not that TV, the bedroom one".to_string())
+        );
+        assert_eq!(
+            lesson_from_correction(None, "Prices in shillings."),
+            Ok("Prices in shillings.".to_string())
+        );
+        assert_eq!(
+            lesson_from_correction(Some("hi"), "  "),
+            Err(NoteRefused::Empty)
+        );
+        let long = lesson_from_correction(Some(&"word ".repeat(40)), &"fix ".repeat(80)).unwrap();
+        assert!(long.contains("…\": fix"), "{long}");
+        assert!(long.chars().count() <= NOTE_CHARS);
     }
 
     #[test]
