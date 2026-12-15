@@ -1232,7 +1232,7 @@ nothing.
 | `GET /profiles` | | `{profiles: [...]}` |
 | `GET /profiles/{id}` | | the profile, or `404` |
 | `DELETE /profiles/{id}` | | `{profile_id, display_name, deleted: {memories, face_embeddings, uber_accounts}, released: {sessions}, cleared_primary_profile}`; `403` unless the caller is the owner; `409` for the owner, who hands the seat on first |
-| `PUT /profiles/{id}/role` | `{role, guest_until?}` | the profile; `403` unless the caller is the owner; `409` to give the owner any other role |
+| `PUT /profiles/{id}/role` | `{role, guest_until?}` | the profile; `403` unless the caller is the owner; `409` to give the owner any other role; `409 not_a_test_pond` for `developer` on a home Pond |
 
 Deleting a member removes their memories, face embeddings, Uber sign-in, notes and setup
 interview, and releases their sessions (the conversation stays, unattributed). Household-scoped

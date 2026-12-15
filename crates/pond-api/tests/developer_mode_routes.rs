@@ -62,6 +62,8 @@ struct Pond {
     router: axum::Router,
     mark: Arc<Mark>,
     debug: DebugSwitch,
+    /// A member with no phone, whose role a test can change.
+    spare: String,
     _dir: tempfile::TempDir,
 }
 
@@ -71,7 +73,7 @@ async fn pond(marked: Option<bool>) -> Pond {
     pond_with(marked, None).await
 }
 
-/// As [`pond`], with a second member whose phone it is, holding `role`.
+/// As [`pond`], with a second member whose phone it is, holding `role`, and a third with none.
 async fn pond_as(marked: Option<bool>, role: Role) -> Pond {
     pond_with(marked, Some(role)).await
 }
@@ -85,9 +87,10 @@ async fn pond_with(marked: Option<bool>, phone_role: Option<Role>) -> Pond {
     if marked.is_some() {
         state.developer = Arc::new(DeveloperMode::new(mark.clone(), debug.clone()));
     }
-    create_member(&state, "Amina").await;
+    let mut spare = create_member(&state, "Amina").await;
     if let Some(role) = phone_role {
         let member = create_member(&state, "Kevin").await;
+        spare = create_member(&state, "Baraka").await;
         state
             .device_registry
             .register(RegisterDeviceRequest {
@@ -117,6 +120,7 @@ async fn pond_with(marked: Option<bool>, phone_role: Option<Role>) -> Pond {
         ),
         mark,
         debug,
+        spare,
         _dir: built.dir,
     }
 }
@@ -293,6 +297,33 @@ async fn anyone_paired_turns_debug_off() {
         (StatusCode::OK, json!({ "test_pond": true, "debug": false }))
     );
     assert!(!pond.debug.is_on());
+}
+
+#[tokio::test]
+async fn the_developer_role_is_for_test_ponds_only() {
+    for marked in [None, Some(false), Some(true)] {
+        let pond = pond_as(marked, Role::Owner).await;
+        let (status, body) = request(
+            &pond,
+            Method::PUT,
+            &format!("/api/v1/profiles/{}/role", pond.spare),
+            Some(PHONE),
+            Some(json!({ "role": "developer" })),
+        )
+        .await;
+        if marked == Some(true) {
+            assert_eq!(
+                (status, &body["role"]),
+                (StatusCode::OK, &json!("developer"))
+            );
+        } else {
+            assert_eq!(
+                (status, body),
+                (StatusCode::CONFLICT, json!({ "error": "not_a_test_pond" })),
+                "{marked:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

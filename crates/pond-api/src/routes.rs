@@ -10700,6 +10700,14 @@ async fn set_profile_role(
         )
     })?;
 
+    // Developer mode is for Jarida test Ponds; a home Pond has no use for the role.
+    if req.role == Role::Developer && !state.developer.current().await.0 {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({"error": "not_a_test_pond"})),
+        ));
+    }
+
     let target = state
         .profile_repo
         .get(&id)
