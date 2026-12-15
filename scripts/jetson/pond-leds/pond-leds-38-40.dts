@@ -1,0 +1,34 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+	overlay-name = "Pond LEDs on pins 38 and 40";
+	compatible = "nvidia,p3768-0000+p3767-0005-super", "nvidia,p3768-0000+p3767-0005";
+
+	fragment@0 {
+		target = <&pinmux>;
+
+		__overlay__ {
+			pinctrl-names = "default";
+			pinctrl-0 = <&pond_leds_pinmux>;
+
+			pond_leds_pinmux: pond-leds-pinmux {
+				/* Pin 38: drive the pad (tristate off) so GPIO PI.01 reaches it. */
+				hdr40-pin38 {
+					nvidia,pins = "soc_gpio43_pi1";
+					nvidia,tristate = <0x0>;
+					nvidia,enable-input = <0x1>;
+					nvidia,pull = <0x0>;
+				};
+
+				/* Pin 40: the same for GPIO PI.00. */
+				hdr40-pin40 {
+					nvidia,pins = "soc_gpio42_pi0";
+					nvidia,tristate = <0x0>;
+					nvidia,enable-input = <0x1>;
+					nvidia,pull = <0x0>;
+				};
+			};
+		};
+	};
+};
