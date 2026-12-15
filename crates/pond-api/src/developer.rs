@@ -50,10 +50,15 @@ impl DeveloperMode {
     }
 }
 
-/// `GET /api/v1/developer/debug`: `{test_pond, debug}`.
-pub async fn status(State(state): State<Arc<AppState>>) -> Json<Value> {
+/// `GET /api/v1/developer/debug`: `{test_pond, debug, role}`, `role` being the caller's, so a
+/// phone can tell whether to offer the switch. `null` when its member can't be told.
+pub async fn status(
+    State(state): State<Arc<AppState>>,
+    principal: Option<Extension<Principal>>,
+) -> Json<Value> {
     let (test_pond, debug) = state.developer.current().await;
-    Json(json!({ "test_pond": test_pond, "debug": debug }))
+    let role = crate::routes::resolve_role_from_principal(&state, principal.as_ref()).await;
+    Json(json!({ "test_pond": test_pond, "debug": debug, "role": role }))
 }
 
 #[derive(Deserialize)]

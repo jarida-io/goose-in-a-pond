@@ -22284,7 +22284,7 @@ async fn resolve_role(state: &Arc<AppState>, scope: &ProfileScope) -> Option<Rol
 /// For a handler with no chat session (device removal, settings, model activation, remote-access
 /// enrollment): resolves this caller's role from its paired device, the same trust boundary
 /// `resolve_turn_scope` uses for a turn, just without a session identity to read or persist into.
-async fn resolve_role_from_principal(
+pub(crate) async fn resolve_role_from_principal(
     state: &Arc<AppState>,
     principal: Option<&axum::Extension<pond_core::security::ports::policy::Principal>>,
 ) -> Option<Role> {

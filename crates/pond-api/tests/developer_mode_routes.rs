@@ -15,6 +15,10 @@ use pond_core::security::ports::handshake::{
     Handshake, HandshakeRequest, HandshakeResponse, TokenCaller,
 };
 use pond_core::security::ports::test_pond::TestPondMark;
+use pond_core::user_data::domain::profile::{CreateProfileRequest, Role};
+use pond_core::user_data::ports::device_attribution::DeviceAttribution;
+use pond_core::user_data::ports::device_registry::RegisterDeviceRequest;
+use pond_infra::sqlite_device_attribution::SqliteDeviceAttribution;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -61,8 +65,18 @@ struct Pond {
     _dir: tempfile::TempDir,
 }
 
-/// `marked: None` is a Pond from before developer mode's mark existed: no mark at all.
+/// `marked: None` is a Pond from before developer mode's mark existed: no mark at all. Its one
+/// member has no phone, so the phone is this sole-member household's, which counts as its owner.
 async fn pond(marked: Option<bool>) -> Pond {
+    pond_with(marked, None).await
+}
+
+/// As [`pond`], with a second member whose phone it is, holding `role`.
+async fn pond_as(marked: Option<bool>, role: Role) -> Pond {
+    pond_with(marked, Some(role)).await
+}
+
+async fn pond_with(marked: Option<bool>, phone_role: Option<Role>) -> Pond {
     let built = pond_api::test_support::app_state().await;
     let mut state = built.state;
     state.handshake = Arc::new(OnePhone);
@@ -70,6 +84,31 @@ async fn pond(marked: Option<bool>) -> Pond {
     let debug = DebugSwitch::default();
     if marked.is_some() {
         state.developer = Arc::new(DeveloperMode::new(mark.clone(), debug.clone()));
+    }
+    create_member(&state, "Amina").await;
+    if let Some(role) = phone_role {
+        let member = create_member(&state, "Kevin").await;
+        state
+            .device_registry
+            .register(RegisterDeviceRequest {
+                id: Some("phone".into()),
+                name: "Kevin's phone".into(),
+                device_type: "gotg".into(),
+                hostname: None,
+                capabilities: vec![],
+                room_id: None,
+            })
+            .await
+            .unwrap();
+        SqliteDeviceAttribution::new(state.db.system.clone())
+            .set_device_profile("phone", Some(&member))
+            .await
+            .unwrap();
+        state
+            .profile_repo
+            .set_role(&member, role, None)
+            .await
+            .unwrap();
     }
     Pond {
         router: build_router(
@@ -82,15 +121,35 @@ async fn pond(marked: Option<bool>) -> Pond {
     }
 }
 
+async fn create_member(state: &pond_api::AppState, name: &str) -> String {
+    state
+        .profile_repo
+        .create(CreateProfileRequest {
+            display_name: name.into(),
+            avatar_emoji: "duck".into(),
+        })
+        .await
+        .unwrap()
+        .id
+}
+
 async fn send(
     pond: &Pond,
     method: Method,
     token: Option<&str>,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let mut builder = Request::builder()
-        .method(method)
-        .uri("/api/v1/developer/debug");
+    request(pond, method, "/api/v1/developer/debug", token, body).await
+}
+
+async fn request(
+    pond: &Pond,
+    method: Method,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
     if let Some(token) = token {
         builder = builder.header("Authorization", format!("Bearer {token}"));
     }
@@ -136,7 +195,7 @@ async fn a_home_pond_says_so_and_refuses_the_switch() {
             (status, body),
             (
                 StatusCode::OK,
-                json!({ "test_pond": false, "debug": false })
+                json!({ "test_pond": false, "debug": false, "role": "owner" })
             )
         );
 
@@ -156,12 +215,15 @@ async fn a_home_pond_says_so_and_refuses_the_switch() {
 }
 
 #[tokio::test]
-async fn a_test_pond_turns_debug_on_and_off() {
-    let pond = pond(Some(true)).await;
+async fn a_developer_turns_debug_on_and_off() {
+    let pond = pond_as(Some(true), Role::Developer).await;
     let (status, body) = send(&pond, Method::GET, Some(PHONE), None).await;
     assert_eq!(
         (status, body),
-        (StatusCode::OK, json!({ "test_pond": true, "debug": false }))
+        (
+            StatusCode::OK,
+            json!({ "test_pond": true, "debug": false, "role": "developer" })
+        )
     );
 
     let (status, body) = send(
@@ -193,7 +255,7 @@ async fn a_test_pond_turns_debug_on_and_off() {
 
 #[tokio::test]
 async fn taking_the_mark_away_turns_debug_off() {
-    let pond = pond(Some(true)).await;
+    let pond = pond_as(Some(true), Role::Developer).await;
     send(
         &pond,
         Method::PUT,
@@ -205,13 +267,16 @@ async fn taking_the_mark_away_turns_debug_off() {
 
     pond.mark.0.store(false, Ordering::SeqCst);
     let (_, body) = send(&pond, Method::GET, Some(PHONE), None).await;
-    assert_eq!(body, json!({ "test_pond": false, "debug": false }));
+    assert_eq!(
+        body,
+        json!({ "test_pond": false, "debug": false, "role": "developer" })
+    );
     assert!(!pond.debug.is_on());
 }
 
 #[tokio::test]
 async fn a_body_without_enabled_changes_nothing() {
-    let pond = pond(Some(true)).await;
+    let pond = pond_as(Some(true), Role::Developer).await;
     let (status, _) = send(&pond, Method::PUT, Some(PHONE), Some(json!({ "on": true }))).await;
     assert!(status.is_client_error(), "{status}");
     assert!(!pond.debug.is_on());
