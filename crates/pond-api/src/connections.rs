@@ -412,18 +412,44 @@ async fn bt_adapter_status() -> (bool, bool, bool) {
     (powered, discoverable, pairable)
 }
 
+/// How long a scan runs, in seconds. A classic Bluetooth inquiry takes about 10 s and BlueZ asks
+/// each device found for its name after that, so a shorter scan lists speakers and TVs by address
+/// ("Unnamed Speaker"): measured on the Orin on 2026-12-17, a TV named at 12 s was nameless at 4 s.
+const BT_SCAN_SECS: &str = "12";
+
+/// Whether a device is worth offering: a Bluetooth LE device on a rotating ("random") address that
+/// advertises no name and no device class is a phone, beacon or locator nobody can recognise or
+/// usefully pair from a list. One already paired or connected always stays.
+fn worth_listing(info: &str, has_name: bool, paired: bool, connected: bool) -> bool {
+    let rotating = info
+        .lines()
+        .next()
+        .is_some_and(|first| first.contains("(random)"));
+    let has_class = info.lines().any(|l| l.trim().starts_with("Class: "));
+    paired || connected || has_name || !rotating || has_class
+}
+
+/// Whether `name` is only `addr` written another way ("08-9B-27-28-4F-1C"), as BlueZ reports a
+/// device it has no name for. A real name is never one: "Living Room TV" holds no hex digit at all,
+/// and it once read as an address because only hex digits were compared.
 fn is_mac_like(name: &str, addr: &str) -> bool {
-    let norm_name: String = name
+    let name = name.trim();
+    if name.is_empty() {
+        return true;
+    }
+    if !name
         .chars()
-        .filter(|c| c.is_ascii_hexdigit())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    let norm_addr: String = addr
-        .chars()
-        .filter(|c| c.is_ascii_hexdigit())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    norm_name.is_empty() || norm_name == norm_addr
+        .all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '-' | '_' | ' '))
+    {
+        return false;
+    }
+    let digits = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_ascii_hexdigit())
+            .map(|c| c.to_ascii_lowercase())
+            .collect()
+    };
+    digits(name) == digits(addr)
 }
 
 fn infer_bt_type(info: &str, name: &str) -> &'static str {
@@ -565,9 +591,11 @@ async fn list_bt_devices() -> Result<Vec<Value>, Refusal> {
             let provisional_type = infer_bt_type(&info, &list_name);
             let (name, has_name) = bt_display_name(&addr, &list_name, &info, provisional_type);
             let device_type = infer_bt_type(&info, &name);
+            let listed = worth_listing(&info, has_name, paired, connected);
             (
                 idx,
                 has_name,
+                listed,
                 json!({
                     "address": addr,
                     "name": name,
@@ -581,11 +609,19 @@ async fn list_bt_devices() -> Result<Vec<Value>, Refusal> {
     }
 
     let mut indexed = Vec::new();
+    let mut unlisted = 0usize;
     while let Some(res) = set.join_next().await {
-        if let Ok(item) = res {
-            indexed.push(item);
+        match res {
+            Ok((idx, has_name, true, val)) => indexed.push((idx, has_name, val)),
+            Ok(_) => unlisted += 1,
+            Err(e) => tracing::warn!(error = %e, "a Bluetooth device lookup did not finish"),
         }
     }
+    tracing::info!(
+        listed = indexed.len(),
+        unlisted,
+        "Bluetooth devices listed; unnamed devices on rotating addresses left out"
+    );
     indexed.sort_by_key(|(idx, has_name, val)| {
         let connected = val["connected"].as_bool().unwrap_or(false);
         let paired = val["paired"].as_bool().unwrap_or(false);
@@ -618,7 +654,7 @@ pub(crate) async fn bluetooth_scan(
     let credential = credential.as_ref().map(|Extension(c)| c);
     require_changer(&state, principal, credential, &headers, "bluetooth_scan").await?;
     let _ = run_bluetoothctl(&["power", "on"]).await;
-    let _ = run_bluetoothctl(&["--timeout", "4", "scan", "on"]).await;
+    let _ = run_bluetoothctl(&["--timeout", BT_SCAN_SECS, "scan", "on"]).await;
     let ((powered, discoverable, pairable), devices) =
         tokio::join!(bt_adapter_status(), list_bt_devices());
     Ok(Json(json!({
@@ -745,4 +781,73 @@ pub(crate) async fn bluetooth_forget(
         .ok_or_else(|| refuse(StatusCode::UNPROCESSABLE_ENTITY, "invalid_address"))?;
     let _ = run_bluetoothctl(&["remove", &addr]).await?;
     Ok(Json(json!({ "removed": true, "address": addr })))
+}
+
+#[cfg(test)]
+mod bluetooth_tests {
+    use super::*;
+
+    const TV: &str = "Device 08:9B:27:28:4F:1C (public)\n\tName: Living Room TV\n\tAlias: Living Room TV\n\tClass: 0x002c0420\n\tPaired: no";
+    const TV_BEFORE_ITS_NAME: &str = "Device 08:9B:27:28:4F:1C (public)\n\tAlias: 08-9B-27-28-4F-1C\n\tClass: 0x002c0420\n\tPaired: no";
+    const BEACON: &str = "Device 51:77:F9:4C:35:E5 (random)\n\tAlias: 51-77-F9-4C-35-E5\n\tPaired: no\n\tLegacyPairing: no";
+
+    #[test]
+    fn a_named_device_is_listed_by_its_name() {
+        let (name, has_name) =
+            bt_display_name("08:9B:27:28:4F:1C", "08-9B-27-28-4F-1C", TV, "Speaker");
+        assert_eq!((name.as_str(), has_name), ("Living Room TV", true));
+        assert!(worth_listing(TV, has_name, false, false));
+    }
+
+    #[test]
+    fn only_the_address_written_another_way_counts_as_no_name() {
+        let addr = "08:9B:27:28:4F:1C";
+        assert!(is_mac_like("08-9B-27-28-4F-1C", addr));
+        assert!(is_mac_like("089b27284f1c", addr));
+        assert!(is_mac_like("  ", addr));
+        assert!(
+            !is_mac_like("Living Room TV", addr),
+            "a name with no hex digit is still a name"
+        );
+        assert!(!is_mac_like("JBL Flip 5", addr));
+        assert!(
+            !is_mac_like("BEEF CAFE", addr),
+            "hex letters that are not this address are a name"
+        );
+        assert!(!is_mac_like("4459863", addr));
+    }
+
+    #[test]
+    fn a_classic_device_still_waiting_for_its_name_stays_on_the_list() {
+        let (_, has_name) = bt_display_name(
+            "08:9B:27:28:4F:1C",
+            "08-9B-27-28-4F-1C",
+            TV_BEFORE_ITS_NAME,
+            "Speaker",
+        );
+        assert!(!has_name);
+        assert!(
+            worth_listing(TV_BEFORE_ITS_NAME, has_name, false, false),
+            "a public address with a class is a real device"
+        );
+    }
+
+    #[test]
+    fn an_unnamed_device_on_a_rotating_address_is_left_out_unless_it_is_ours() {
+        let (_, has_name) = bt_display_name(
+            "51:77:F9:4C:35:E5",
+            "51-77-F9-4C-35-E5",
+            BEACON,
+            "Accessory",
+        );
+        assert!(!worth_listing(BEACON, has_name, false, false));
+        assert!(
+            worth_listing(BEACON, has_name, true, false),
+            "a paired device always stays"
+        );
+        assert!(
+            worth_listing(BEACON, has_name, false, true),
+            "a connected device always stays"
+        );
+    }
 }
