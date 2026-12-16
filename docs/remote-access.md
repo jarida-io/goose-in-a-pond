@@ -264,7 +264,8 @@ take a valid bearer, a 4 KiB body and 20 requests a minute:
 
 | Route | Purpose |
 |---|---|
-| `GET /api/v1/remote-access/configuration` | `{enabled, controlUrl, state, lapsesAt, enableFrom}`; while off, `enableFrom` names where the household can turn it on (`["dashboard"]`), so the app can explain it once the phone is away |
+| `GET /api/v1/remote-access/configuration` | `{enabled, controlUrl, state, lapsesAt, enableFrom}`; while off, `enableFrom` names where the household can turn it on (`["dashboard"]`, plus `"ownerPhone"` once the household is registered), so the app can explain it once the phone is away |
+| `PUT /api/v1/remote-access/enabled` | the owner's phone turns outside access on or off (LAN peer only); it can't name a coordinator, so turning on reuses the one the Pond has, and needs a household the dashboard has registered |
 | `POST /api/v1/remote-access/enrollment` | enroll this phone's node (LAN peer only) |
 | `POST /api/v1/remote-access/recovery`, `GET/POST/DELETE .../recovery/{id}` | request, poll, execute and cancel a recovery (LAN peer only) |
 

@@ -1788,7 +1788,8 @@ bearer-token middleware applies, with its own 20-a-minute limit and a 4 KiB body
 
 | Route | Request | Response |
 |---|---|---|
-| `GET /api/v1/remote-access/configuration` | | `{enabled, controlUrl, state, lapsesAt, enableFrom}` for a paired device; `403` otherwise. While off, `enableFrom` lists where it can be turned on (`["dashboard"]`); `null` while on |
+| `GET /api/v1/remote-access/configuration` | | `{enabled, controlUrl, state, lapsesAt, enableFrom}` for a paired device; `403` otherwise. While off, `enableFrom` lists where it can be turned on (`["dashboard"]`, plus `"ownerPhone"` once the household is registered); `null` while on |
+| `PUT /api/v1/remote-access/enabled` | `{enabled}` (unknown fields refused) | `{accepted}`; turns outside access on, with the coordinator the Pond already has, or off. Owner's phone on the home network only; `403` with `{error, who_can_grant}` otherwise, and `409 not_registered` when turning on a household the dashboard has not registered |
 | `POST /api/v1/remote-access/enrollment` | `{authUrl, nodeKey, machineKey}` (unknown fields refused) | the enrollment; `409` while a revocation is pending |
 | `POST /api/v1/remote-access/recovery` | | `{id}` for the host to approve |
 | `GET/POST/DELETE /api/v1/remote-access/recovery/{id}` | | poll, execute (after approval) or cancel |
