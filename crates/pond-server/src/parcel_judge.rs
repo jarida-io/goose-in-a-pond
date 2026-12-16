@@ -74,6 +74,11 @@ impl ParcelJudge for ModelParcelJudge {
 /// How often, and for how long, the warm-up waits for a chat model that reads pictures.
 const WARM_POLL: Duration = Duration::from_secs(15);
 const WARM_GIVE_UP_AFTER: Duration = Duration::from_secs(600);
+/// Tries at warming, and the wait between them, when a person's turn takes the model first or
+/// there is no room yet. Right after startup the pond's own pre-warmed sessions run as turns, and
+/// the first warm-up on the Jetson was cut by one (2026-12-16).
+const WARM_TRIES: usize = 5;
+const WARM_RETRY_AFTER: Duration = Duration::from_secs(30);
 
 /// Loads the picture encoder soon after startup, while the board still has room for it, by
 /// showing the model one small grey picture. Once loaded it stays above its memory floor, so the
@@ -99,16 +104,24 @@ pub async fn warm_picture_model(model: Arc<dyn EngineModel>) {
             return;
         }
     };
-    let outcome = match model
-        .complete_seeing(WARM_SYSTEM, "Reply with OK.".to_string(), picture)
-        .await
-    {
-        Ok(_) => "loaded",
-        Err(ModelStop::Cut) => "cut",
-        Err(ModelStop::Failed(why)) if why.contains(NO_ROOM) => "no_room",
-        Err(ModelStop::Failed(_)) => "failed",
-    };
-    tracing::info!(target: "giap::trace", kind = "picture_model_warmed", outcome, waited_s = waited.elapsed().as_secs(), "warmed the picture encoder for parcel checks");
+    for tries in 1..=WARM_TRIES {
+        let outcome = match model
+            .complete_seeing(WARM_SYSTEM, "Reply with OK.".to_string(), picture.clone())
+            .await
+        {
+            Ok(_) => "loaded",
+            Err(ModelStop::Cut) => "cut",
+            Err(ModelStop::Failed(why)) if why.contains(NO_ROOM) => "no_room",
+            Err(ModelStop::Failed(_)) => "failed",
+        };
+        tracing::info!(target: "giap::trace", kind = "picture_model_warmed", outcome, tries, waited_s = waited.elapsed().as_secs(), "warmed the picture encoder for parcel checks");
+        if !matches!(outcome, "cut" | "no_room") {
+            return;
+        }
+        if tries < WARM_TRIES {
+            tokio::time::sleep(WARM_RETRY_AFTER).await;
+        }
+    }
 }
 
 const WARM_SYSTEM: &str = "You check that pictures can be read. Reply with the single word OK.";
@@ -217,6 +230,23 @@ mod tests {
         let asked = model.asked.lock().unwrap();
         assert_eq!(asked.len(), 1);
         assert_eq!(asked[0].0, WARM_SYSTEM);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_warm_up_cut_by_a_turn_tries_again_until_it_loads() {
+        let (_, model) = judge_after(true, vec![Err(ModelStop::Cut), no_room()], Ok("OK".into()));
+        warm_picture_model(model.clone()).await;
+        assert_eq!(model.asked.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_warm_up_stops_after_its_tries_or_a_failure_it_cannot_wait_out() {
+        let (_, cut) = judge(true, Err(ModelStop::Cut));
+        warm_picture_model(cut.clone()).await;
+        assert_eq!(cut.asked.lock().unwrap().len(), WARM_TRIES);
+        let (_, broken) = judge(true, Err(ModelStop::Failed("bad file".into())));
+        warm_picture_model(broken.clone()).await;
+        assert_eq!(broken.asked.lock().unwrap().len(), 1);
     }
 
     #[tokio::test(start_paused = true)]
