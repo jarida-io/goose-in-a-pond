@@ -82,6 +82,12 @@ impl SpeechSegmenter {
     }
 }
 
+/// What Whisper reads before a doorstep segment. A small model hears "parcel" as "puzzle"
+/// without it (seen on the Jetson, 2026-12-16): a courier's own words as the text before the
+/// audio make it lean to them. Whisper drops a transcript that only echoes this back.
+pub const DELIVERY_PROMPT: &str = "At the door, a courier: \"Hello, delivery. I have a parcel \
+for you, a package from Glovo, Jumia or DHL. Your order. Can you sign here? Nimeleta mzigo.\"";
+
 /// Words a courier says at a door, in English and Swahili, and couriers' names heard in Kenya.
 /// Matched as whole words in a lower-cased transcript with its punctuation removed.
 pub const DELIVERY_PHRASES: &[&str] = &[

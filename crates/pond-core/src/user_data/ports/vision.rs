@@ -43,11 +43,12 @@ pub trait ParcelJudge: Send + Sync {
     async fn judge(&self, jpeg: &[u8], region: FractionBox) -> ParcelVerdict;
 }
 
-/// Writes down one stretch of doorstep speech: 16 kHz mono samples in, text out. Runs
-/// on-device; it shares the pond's speech model with the room and yields to it.
+/// Writes down one stretch of doorstep speech: 16 kHz mono samples in, text out, with `prompt`
+/// read as the text before it so the model leans to the words it holds. Runs on-device; it
+/// shares the pond's speech model with the room.
 #[async_trait]
 pub trait SpeechTranscriber: Send + Sync {
-    async fn transcribe(&self, samples: &[f32]) -> Result<String>;
+    async fn transcribe(&self, samples: &[f32], prompt: &str) -> Result<String>;
 }
 
 /// Asks once whether speech heard at the door was a delivery, before the household is told.

@@ -2,6 +2,7 @@
 //! answers one fixed verdict; both count how often they were asked.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -12,6 +13,7 @@ use crate::user_data::ports::vision::{DeliverySpeechJudge, SpeechTranscriber};
 pub struct FixedTranscriber {
     line: String,
     heard: AtomicUsize,
+    prompt: Mutex<Option<String>>,
 }
 
 impl FixedTranscriber {
@@ -19,7 +21,16 @@ impl FixedTranscriber {
         Self {
             line: line.to_string(),
             heard: AtomicUsize::new(0),
+            prompt: Mutex::new(None),
         }
+    }
+
+    /// The prompt it was last given.
+    pub fn prompt(&self) -> Option<String> {
+        self.prompt
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// How many segments it was given.
@@ -30,8 +41,9 @@ impl FixedTranscriber {
 
 #[async_trait]
 impl SpeechTranscriber for FixedTranscriber {
-    async fn transcribe(&self, _samples: &[f32]) -> Result<String> {
+    async fn transcribe(&self, _samples: &[f32], prompt: &str) -> Result<String> {
         self.heard.fetch_add(1, Ordering::SeqCst);
+        *self.prompt.lock().unwrap_or_else(|e| e.into_inner()) = Some(prompt.to_string());
         Ok(self.line.clone())
     }
 }

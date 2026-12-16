@@ -24,7 +24,7 @@ use pond_core::user_data::ports::camera_storage::CameraStorage;
 use pond_core::user_data::ports::settings::SettingsRepository;
 use pond_core::user_data::ports::vision::{DeliverySpeechJudge, SpeechTranscriber};
 use pond_core::user_data::services::delivery_speech::{
-    delivery_phrase, listening, SpeechSegmenter, CHUNK, PERSON_WINDOW, SAMPLE_RATE,
+    delivery_phrase, listening, SpeechSegmenter, CHUNK, DELIVERY_PROMPT, PERSON_WINDOW, SAMPLE_RATE,
 };
 use pond_voice::dsp::SpeechDetector;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -203,7 +203,7 @@ pub async fn hear(
     announced: &Mutex<Option<Instant>>,
 ) -> Heard {
     let seconds = segment.len() as f32 / SAMPLE_RATE as f32;
-    let transcript = match parts.transcriber.transcribe(segment).await {
+    let transcript = match parts.transcriber.transcribe(segment, DELIVERY_PROMPT).await {
         Ok(text) if !text.trim().is_empty() => text.trim().to_string(),
         Ok(_) => {
             tracing::info!(camera = %camera_id, seconds, "doorstep speech wrote down as nothing");
@@ -677,6 +677,17 @@ mod tests {
             serde_json::from_str(events[0].metadata.as_deref().unwrap()).unwrap();
         assert_eq!(meta["phrase"], "parcel");
         assert_eq!(meta["confirmed"], true);
+    }
+
+    #[tokio::test]
+    async fn whisper_is_primed_with_a_courier_s_words() {
+        let transcriber = Arc::new(FixedTranscriber::new("a parcel for you"));
+        let (mut parts, _, _) = ear("", DeliveryVerdict::Delivery(String::new()));
+        parts.transcriber = transcriber.clone();
+        hear(&parts, "camera-1", &[0.0; 16_000], &Mutex::new(None)).await;
+        assert_eq!(transcriber.heard(), 1);
+        assert_eq!(transcriber.prompt().as_deref(), Some(DELIVERY_PROMPT));
+        assert!(DELIVERY_PROMPT.contains("parcel"));
     }
 
     #[tokio::test]
