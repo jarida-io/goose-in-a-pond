@@ -1398,6 +1398,20 @@ its parent's device hold), never for a lane step. It is owner-only (0600 in a 07
 no waiting turn, when the model unloads and when a process starts. Its window checkpoints stay in
 memory, so a resume rewinds through the same `window_resume` path a resident cache uses.
 
+**Proposed 2026-12-16, for review against the decision above: keep the suspend file for its
+conversation.** Measured on the Orin the same day, most turns that began cold had nothing to do
+with helpers: a scheduled prompt (a chat of its own, under a `Turn` claim) or a second conversation
+took the one context after the household's chat had sat idle past `CHAT_CACHE_PROTECTED_FOR`, and
+the household's next turn decoded the whole conversation again, 10 to 16 s before the first word.
+The engine now also sets a chat's cache aside when another chat's prompt would throw most of it
+away (`displaces_chat_cache`), and a suspended cache is no longer deleted by a call that does not
+continue it: it waits for a prompt that carries on at least half of it and serves that prompt
+better than the resident cache (`suspended_fate`). It is still one slot (a newer suspend replaces
+it), still owner-only and never indexed, and still deleted on resume, when the model unloads and
+when a process starts; the change is that it now also lives up to `SUSPENDED_KEPT_FOR` (30 min)
+with no turn waiting, where before any call without a waiting turn deleted it. That is the
+conversation's KV on disk for up to half an hour, which is the trade this note asks to be reviewed.
+
 Role preambles also need their own snapshots. The ladder keeps `MAX_SNAPSHOTS` = 6 per model and
 window, and the Orin's E4B family already holds six (typed chat, voice, extraction, titling, the
 reviewer, the summariser), so roles would evict them. A role's snapshot is written when the role is

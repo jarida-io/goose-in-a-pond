@@ -3926,7 +3926,9 @@ PAI-4 and PAI-7).** Design: [06 sections 8 and 9](./06-multi-agent-orchestration
   tools refuse a caller who reaches nothing, and an unidentified caller gets an empty list.
 - **PAI-3 and PAI-4.** A helper takes the one context from its role's snapshot (0.4-0.5 s on the
   Orin) and the prime is rebuilt afterwards; a helper run mid-turn suspends the prime's KV to a
-  file that is deleted on resume. Helper snapshots have their own eviction budget and are
+  file that is deleted on resume. Proposed 2026-12-16 (see 06, under the suspend-file decision):
+  another conversation that would evict a chat's cache suspends it too, and the file waits up to
+  30 min for that conversation's next turn instead of being deleted by the next call. Helper snapshots have their own eviction budget and are
   discarded after `agent_prefill_retention_days` unused.
 - **PAI-7.** Activations start one-step tasks; nothing outward runs, because subagents are denied
   every outward group and the approval path (P12) is not built.
