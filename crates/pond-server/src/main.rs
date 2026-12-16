@@ -4521,6 +4521,16 @@ async fn run_server(
             None
         };
 
+        // One model for parcel checks and their warm-up. The warm-up loads the picture encoder
+        // while the board still has room, only when cameras may be watched at all.
+        let picture_model: Arc<dyn pond_server::engine_runner::EngineModel> = Arc::new(
+            pond_server::engine_runner::ProviderModel::new(llm_provider.clone()),
+        );
+        if settings.vision_enabled && settings.cameras_enabled {
+            tokio::spawn(pond_server::parcel_judge::warm_picture_model(
+                picture_model.clone(),
+            ));
+        }
         let supervisor = pond_adapters_vision::VisionSupervisor::new(
             settings_repo.clone(),
             camera_storage.clone(),
@@ -4528,12 +4538,47 @@ async fn run_server(
             pond_adapters_vision::LiveCameraRegistry::global().clone(),
         )
         .with_classifier(classifier)
+        .with_parcel_judge(Arc::new(pond_server::parcel_judge::ModelParcelJudge::new(
+            picture_model.clone(),
+        )))
         .with_face_recognizer(face_recognition.clone())
         .with_profile_repo(profile_repo.clone())
         .with_snapshots(pond_adapters_vision::SnapshotConfig::new(
             data_dir.join("snapshots"),
         ));
         tokio::spawn(supervisor.run());
+
+        // The doorstep ear: off until `vision_listen_for_deliveries` is turned on, and only with
+        // serve's Whisper to write speech down. Silero is not fetched for it: the voice setup
+        // fetches it, and without it the ear waits and says so.
+        if let Some(whisper) = serve_whisper.clone() {
+            let silero = model_download::silero_model_path(&data_dir);
+            let detector: pond_adapters_vision::DetectorFactory = Arc::new(move || {
+                match pond_adapters_silero::SileroDetector::new(&silero) {
+                    Ok(d) => Some(Box::new(d) as Box<dyn pond_voice::dsp::SpeechDetector + Send>),
+                    Err(e) => {
+                        tracing::warn!(error = %format!("{e:#}"), "the doorstep ear has no speech detector");
+                        None
+                    }
+                }
+            });
+            let ear = pond_adapters_vision::DoorstepEar::new(
+                settings_repo.clone(),
+                pond_adapters_vision::EarParts {
+                    storage: camera_storage.clone(),
+                    bus: event_bus.clone(),
+                    registry: pond_adapters_vision::LiveCameraRegistry::global().clone(),
+                    transcriber: Arc::new(serve_whisper::DoorstepTranscriber(whisper)),
+                    judge: Arc::new(pond_server::delivery_judge::ModelDeliveryJudge::new(
+                        Arc::new(pond_server::engine_runner::ProviderModel::new(
+                            llm_provider.clone(),
+                        )),
+                    )),
+                },
+                detector,
+            );
+            tokio::spawn(ear.run());
+        }
     }
 
     // The printed card's code and its claim latch live beside the TLS identity, not in the

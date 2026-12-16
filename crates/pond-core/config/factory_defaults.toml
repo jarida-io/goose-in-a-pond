@@ -62,6 +62,7 @@ vision_camera_url = ""
 vision_classifier_model = ""
 vision_face_recognition_enabled = true
 vision_face_on_motion = true
+vision_listen_for_deliveries = false
 picture_support_download_enabled = false
 
 # ── Matter ────────────────────────────────────────────────────────────────

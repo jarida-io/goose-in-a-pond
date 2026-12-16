@@ -1400,7 +1400,8 @@ exist. At most 500 ids per request (`400` beyond); `403`, `500` and `503` as abo
 `CameraEvent` is `{id, camera_id, event_type, confidence, snapshot_path, snapshot_url, metadata,
 acknowledged, created_at}`. `snapshot_url` is `/api/v1/camera/events/{id}/snapshot`, or null when
 the event has no snapshot. `metadata` is an object or null; pond vision events carry
-`{changed_fraction?, source, face_detected, face_unknown, track_id?, identified_profile?,
+`{changed_fraction?, source, face_detected, face_unknown, track_id?, parcel_id?, parcel_source?,
+confirmed?, judge_reason?, identified_profile?,
 identified_name?, face_confidence?, face_bbox?, face_landmarks?}`. With the YOLOX detector the pond
 follows people instead of sampling motion: it looks five times a second while anyone is in view or
 for 5 s after any change of 2% of the picture (or `vision_motion_threshold`, if lower), and each
@@ -1408,8 +1409,74 @@ person seen on two looks running becomes a track. A track raises one
 `person` event when it starts and one more when its face is first recognised (faces are tried once
 a second, five times at most); both carry its `track_id`, and `changed_fraction` only when the
 frame also moved. A person unseen for 3 s is gone, so coming back is a new track. While anyone is
-followed no other motion event is raised; otherwise motion is named by the same look (`pet`,
-`package`, else `motion`) under the cooldown.
+followed no other motion event is raised; otherwise motion is named by the same look (`pet`, else
+`motion`) under the cooldown.
+
+Motion is never named `package`. The detector's package label is a proxy (COCO has no parcel
+class; backpacks, handbags and suitcases stand in), so one look cannot tell a parcel left on the
+step from a bag carried past, and many parcels are never one of its boxes at all. Two watchers
+find parcels instead:
+
+- **The detector's package boxes** (`parcel.rs`). One counts when it has kept its place for 20 s,
+  no person's box covers it, and a person was in view within 10 s before it appeared or while
+  it waited.
+- **A change in the empty scene** (`scene.rs`), for what the detector cannot name: a cardboard
+  box, a sack, a soft bag. The pond keeps the motion check's luma grid of the scene while nobody
+  is in it. Once a person has come and gone and the scene has been still for 20 s, each region
+  that differs from the empty scene, largest first and at most three a visit, is a candidate
+  when it covers between 0.2% and 25% of the picture, reaches less than 90% across it, and is
+  not a sliver (at most 3 grid cells across and three times as long: a door's edge, a shadow, a
+  person at the frame's edge). A candidate gets a second look 10 s later and is dropped (outcome
+  `gone_before_confirmed`) when its region looks as it did before. A change over more than 35% of
+  the picture is the light or the camera, and only moves the reference on. Each decision is logged as `scene_checked` with its
+  `outcome`.
+
+Each candidate is shown once to the pond's own picture model (`ParcelJudge`, on the inference
+bus's Task lane, waited for at most 30 s) with where to look. A refusal because the board has no room for the picture
+encoder is tried again twice, 10 s apart. With vision and camera consent on, the pond shows the
+model one small picture soon after startup (`picture_model_warmed` in the log), so the encoder is
+loaded while there is room and stays loaded above its memory floor. It is dropped when the model says
+nothing was left; otherwise one `package` event is raised for it. A parcel both watchers see is
+announced once. The event's metadata carries `parcel_id`, `parcel_source` (`detector` or
+`scene`), `confirmed` (`true` when the model saw a parcel, `false` when it could not look, for
+example with a model that reads no pictures or one busy with a person's turn) and `judge_reason`.
+A counted parcel that goes (unseen for 60 s, or its region back to how the scene was before)
+raises `package_removed`, which an event-type filter keeps wherever `package` is enabled. To judge
+a change to these rules on recorded doorstep clips, run `cargo run --release -p
+pond-adapters-vision-onnx --example vision_eval -- --manifest <clips.json> --model
+<yolox_nano.onnx>`; the example's header documents the manifest.
+
+**More than one camera.** `vision_extra_cameras` lists cameras beside the main one
+(`vision_camera_url`, else a discovered camera), each `{"id", "url", "audio_url",
+"listen_for_deliveries"}`. Each runs its own capture, raises events under its own `id` as
+`camera_id`, and shares the main camera's frame rate, motion sensitivity and event types. An
+entry with no `id` or `url`, a repeated `id` or the main camera's `id` is dropped. Consent and
+`vision_enabled` govern every camera; one removed from the list stops within a settings poll. The
+vision status (`GET /api/v1/vision/status`) still describes the main camera only; each extra
+camera's `live` is in `GET /api/v1/vision/config`, whose `url` has any password removed. Set the
+list with `PUT /api/v1/vision/config` `{"vision_extra_cameras": [...]}`, which replaces it whole.
+
+**A delivery heard at the door** (`doorstep_ear.rs`). Each camera has its own ear: the main
+camera's while `vision_listen_for_deliveries` is on, an extra camera's while its
+`listen_for_deliveries` is (all off by default; set them through `PUT /api/v1/vision/config`). An ear
+reads its own audio address (`vision_audio_url`, or an extra camera's `audio_url`), else its
+camera's, as 16 kHz mono through ffmpeg and keeps it in memory only. A camera read from a device
+path (`/dev/video2`) carries no audio, so a USB camera's microphone is named as `alsa:<device>`
+(for example `alsa:hw:CARD=C920,DEV=0`) or `pulse:<source>`. `GET /api/v1/vision/config` lists
+every running ear under `ears` with its loudness over the last second (`level_dbfs`), whether a
+person was seen recently enough to listen (`listening`) and `last_speech_at`, never what was said. Silero marks speech, and only within 90 s of a `person` event on that
+camera is a spoken segment (at most 8 s) cut and written down by serve's Whisper, in the slot the
+room uses. Whisper is given the delivery nouns (`DELIVERY_PROMPT`) as the text before the
+segment, so a small model writes "parcel" rather than "puzzle"; a transcript that loops on one
+phrase (`is_looping`) is Whisper's and is dropped. A transcript with no delivery word (English and Swahili words and courier names in
+`delivery_speech.rs :: DELIVERY_PHRASES`) is dropped without asking anything. One with a word is
+put to the chat model with a fixed yes-or-no question (`DeliverySpeechJudge`, Task lane); a no
+drops it, and a yes or an answer it could not give raises one `delivery_speech` event per visit.
+Its metadata carries `source: "doorstep_audio"`, `phrase`, `transcript`, `confirmed` and
+`judge_reason`; the transcript never goes to the log. An event-type filter keeps it wherever
+`package` is enabled. `GET /api/v1/vision/config` reports `vision_listen_for_deliveries` and
+`vision_audio_url_set`, never the audio address. Whisper's English model does not write Swahili
+down, so Swahili words are matched only as far as the transcript carries them.
 
 With `cameras_enabled` off, the snapshot, stream, event-snapshot and SSE routes and
 `POST /faces/register-from-camera` answer `403 {"error", "reason": "cameras_disabled"}`, read from
