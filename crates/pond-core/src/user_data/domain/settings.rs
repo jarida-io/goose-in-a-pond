@@ -407,7 +407,9 @@ pub struct Settings {
     #[serde(default = "Settings::default_vision_event_types")]
     pub vision_event_types: Vec<String>,
 
-    /// Allow downloading picture support (vision encoder mmproj) on budgeted devices.
+    /// On a budgeted device (the Jetson), let the chat model load its picture encoder, downloading
+    /// it if missing. Off, the encoder is not used even when it is on disk: parcel checks and
+    /// pictures in chat stop. Shown as "Let the model see pictures".
     #[serde(default = "Settings::default_picture_support_download_enabled")]
     pub picture_support_download_enabled: bool,
 

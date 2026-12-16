@@ -1031,7 +1031,10 @@ doctor() {
   # 19. KV snapshots: what a cold turn after a restart can reuse. Information only.
   doctor_kv
 
-  # 20. Swap memory configuration: verify Linux swap is around the ~6 GB target.
+  # 20. Picture support on the Jetson: parcel checks and pictures in chat need it.
+  doctor_picture_support
+
+  # 21. Swap memory configuration: verify Linux swap is around the ~6 GB target.
   doctor_swap
 
   printf '\n  %sVerdict: %s FAIL · %s WARN · %s UNKNOWN%s\n' \
@@ -1203,6 +1206,29 @@ doctor_kv() {
   [ -z "$POND_KV_REASON" ] || note "most often not written because: $POND_KV_REASON"
   if [ "$POND_KV_SAVED" -gt 0 ] && [ "$POND_KV_LOADED" -eq 0 ]; then
     note "none loaded yet: one pays off on the first turn after a restart that keeps the same model and prompt"
+  fi
+  return 0
+}
+
+# On a budgeted device the picture encoder is used only while picture_support_download_enabled is
+# on, whatever is on disk. With cameras watching and it off, every parcel goes unchecked.
+doctor_picture_support() {
+  [ "$D_IS_JETSON" = true ] || return 0
+  local pictures vision cameras unchecked log
+  pictures="$(sqlite_setting picture_support_download_enabled)"
+  vision="$(sqlite_setting vision_enabled)"
+  cameras="$(sqlite_setting cameras_enabled)"
+  [ -n "$pictures" ] || return 0
+  log="$(log_file_today)"
+  unchecked="$( { [ -f "$log" ] && grep -ac 'reason=the chosen model reads no pictures' "$log"; } 2>/dev/null || true)"
+  if [ "$pictures" = true ]; then
+    ok "picture support on: parcel checks and pictures in chat can use the encoder"
+  elif [ "$vision" = true ] && [ "$cameras" != false ]; then
+    warn "picture support is off while cameras watch: parcels are announced without a picture check${unchecked:+ ($unchecked unchecked today)}"
+    note "fix: Settings > Let the model see pictures (picture_support_download_enabled), then restart the pond"
+    DOC_WARN=$((DOC_WARN+1))
+  else
+    info "picture support is off: the chat model does not load its picture encoder"
   fi
   return 0
 }
