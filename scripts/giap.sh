@@ -1029,7 +1029,8 @@ doctor() {
   # 18. Speculative decoding (MTP) since the chat model last loaded, from the turns' own reports.
   doctor_mtp
 
-  # 19. KV snapshots: what a cold turn after a restart can reuse. Information only.
+  # 19. The prompt cache: how today's conversation turns began, and what a cold turn after a
+  # restart can reuse from KV snapshots.
   doctor_kv
 
   # 20. Swap memory configuration: verify Linux swap is around the ~6 GB target.
@@ -1218,6 +1219,16 @@ doctor_mtp() {
 
 doctor_kv() {
   case "$(sqlite_setting chat_provider)" in local|gguf) ;; *) return 0 ;; esac
+  # Three turns is the least that says anything; under half cold is the cache doing its job.
+  pond_turn_cache_state "$(log_file_today)"
+  if [ "$POND_TURNS" -ge 3 ] && [ $((POND_TURNS_COLD * 2)) -gt "$POND_TURNS" ]; then
+    warn "prompt cache: $POND_TURNS_COLD of $POND_TURNS conversation turns today began cold (under a quarter of the prompt reused), ${POND_TURNS_COLD_TTFT_S}s to the first word on average"
+    note "a cold turn reads the whole conversation again; the reasons: grep -a 'rewind_refused' $(log_file_today)"
+    DOC_WARN=$((DOC_WARN+1))
+  elif [ "$POND_TURNS" -gt 0 ]; then
+    ok "prompt cache: $((POND_TURNS - POND_TURNS_COLD)) of $POND_TURNS conversation turns today began from the cache"
+    [ "$POND_TURNS_COLD" -eq 0 ] || note "$POND_TURNS_COLD began cold, ${POND_TURNS_COLD_TTFT_S}s to the first word on average"
+  fi
   pond_kv_state "$(log_file_today)"
   if [ "$POND_KV_SEEN" != true ]; then
     info "KV snapshots: none saved or loaded in today's log yet"

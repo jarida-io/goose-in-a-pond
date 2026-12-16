@@ -110,6 +110,33 @@ pond_kv_state() {
     | sed -n 's/.*reason="\([^"]*\)".*/\1/p' | sort | uniq -c | sort -rn | head -1 | sed 's/^ *[0-9]* //' || true)"
 }
 
+# pond_turn_cache_state <log>: how today's conversation turns began. A turn's first inference in a
+# chat session (named by a UUID; scheduled, prewarm and long-task sessions are named otherwise) is
+# cold when the prompt cache served under a quarter of its prompt, so the whole conversation was
+# read again before the first word. Sets POND_TURNS, POND_TURNS_COLD and POND_TURNS_COLD_TTFT_S
+# (the cold turns' mean time to first token, whole seconds).
+# shellcheck disable=SC2034  # read by giap.sh, which sources this file
+pond_turn_cache_state() {
+  local log="$1" out
+  POND_TURNS=0; POND_TURNS_COLD=0; POND_TURNS_COLD_TTFT_S=0
+  [ -f "$log" ] || return 0
+  out="$(tr -d '\000' < "$log" | awk '
+    function field(name,   v) {
+      if (!match($0, name "=[0-9]+")) return 0
+      v = substr($0, RSTART + length(name) + 1, RLENGTH - length(name) - 1)
+      return v + 0
+    }
+    /kind="inference"/ && / n=1 / && /session_id=[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-/ {
+      turns++
+      p = field("prompt_tokens"); r = field("reused_tokens")
+      if (p > 0 && r * 4 < p) { cold++; ttft += field("engine_ttft_ms") }
+    }
+    END { printf "%d %d %d", turns, cold, (cold ? ttft / cold / 1000 : 0) }
+  ' || true)"
+  set -- $out
+  POND_TURNS="${1:-0}"; POND_TURNS_COLD="${2:-0}"; POND_TURNS_COLD_TTFT_S="${3:-0}"
+}
+
 # jetson_nvmap_state <l4t>: NVMAP_STATE is capped (NVIDIA's signed module on a release with the
 # allocation cap), stock (NVIDIA's, on any other release), local (built on the board, as the pre-cap
 # fix is) or unknown.
