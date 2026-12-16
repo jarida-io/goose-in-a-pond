@@ -1432,7 +1432,10 @@ find parcels instead:
   `outcome`.
 
 Each candidate is shown once to the pond's own picture model (`ParcelJudge`, on the inference
-bus's Task lane, waited for at most 30 s) with where to look. It is dropped when the model says
+bus's Task lane, waited for at most 30 s) with where to look. A refusal because the board has no room for the picture
+encoder is tried again twice, 10 s apart. With vision and camera consent on, the pond shows the
+model one small picture soon after startup (`picture_model_warmed` in the log), so the encoder is
+loaded while there is room and stays loaded above its memory floor. It is dropped when the model says
 nothing was left; otherwise one `package` event is raised for it. A parcel both watchers see is
 announced once. The event's metadata carries `parcel_id`, `parcel_source` (`detector` or
 `scene`), `confirmed` (`true` when the model saw a parcel, `false` when it could not look, for
