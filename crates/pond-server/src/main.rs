@@ -648,7 +648,7 @@ fn run_kokoro_gpu_helper(model: &std::path::Path) -> ! {
     // runtime will do, and a helper never downloads one.
     if std::env::var_os("ORT_DYLIB_PATH").is_none() {
         if let Some(lib) =
-            onnx_gpu::installed_runtime(&default_data_dir(), ORT_VERSION, on_jetson())
+            onnx_gpu::installed_runtime(&default_data_dir(), ORT_GPU_VERSIONS, on_jetson())
         {
             pond_core::shared::services::process_env::set("ORT_DYLIB_PATH", &lib);
         }
@@ -671,7 +671,7 @@ fn kokoro_gpu_speech(
     kokoro_dir: &std::path::Path,
     settings: SqliteSettingsRepository,
 ) -> Option<pond_adapters_kokoro::GpuSpeech> {
-    onnx_gpu::installed_runtime(data_dir, ORT_VERSION, on_jetson())?;
+    onnx_gpu::installed_runtime(data_dir, ORT_GPU_VERSIONS, on_jetson())?;
     let program = std::env::current_exe().ok()?;
     let model = kokoro_dir.join(pond_adapters_kokoro::model_filename("fp32"));
     let command = pond_adapters_kokoro::HelperCommand {
@@ -806,7 +806,7 @@ async fn async_main(cli: Cli) -> Result<()> {
         Some(Commands::OnnxEngines) => {
             let _log = tracing_setup::init_tracing(false, &data_dir);
             apply_face_recognition_defaults();
-            onnx_gpu::run_engines(&data_dir, ORT_VERSION, on_jetson())
+            onnx_gpu::run_engines(&data_dir, ORT_GPU_VERSIONS, on_jetson())
         }
         Some(Commands::BleHelper) => run_ble_helper(),
         Some(Commands::KokoroGpuHelper { model }) => run_kokoro_gpu_helper(&model),
@@ -9038,6 +9038,11 @@ async fn run_status() -> Result<()> {
 // need a system ORT or `ORT_DYLIB_PATH`; 1.24.0 lacks linux-aarch64 (Jetson). Re-check to bump.
 const ORT_VERSION: &str = "1.24.2";
 
+/// The Jetson's GPU ONNX Runtimes the pond loads, most preferred first: a source build of the pin
+/// (`ORTGPU_VERSION` in `scripts/lib/onnxruntime-setup.sh`), then NVIDIA's JetPack 6 package
+/// (`ORTGPU_PKG_VERSION`). Both offer C API 24, which is all `ort` needs from a 1.24.x runtime.
+const ORT_GPU_VERSIONS: &[&str] = &[ORT_VERSION, "1.24.0"];
+
 /// Approximate size of the platform library in MB (for the progress message).
 const ORT_APPROX_SIZE_MB: u64 = 30;
 
@@ -9048,8 +9053,10 @@ fn ensure_onnx_runtime() {
         return;
     }
 
-    // ── 1b. The Jetson's GPU runtime, once giap.sh has built and installed it ─
-    if let Some(lib) = onnx_gpu::installed_runtime(&default_data_dir(), ORT_VERSION, on_jetson()) {
+    // ── 1b. The Jetson's GPU runtime, once giap.sh has installed it ──────────
+    if let Some(lib) =
+        onnx_gpu::installed_runtime(&default_data_dir(), ORT_GPU_VERSIONS, on_jetson())
+    {
         pond_core::shared::services::process_env::set("ORT_DYLIB_PATH", &lib);
         return;
     }

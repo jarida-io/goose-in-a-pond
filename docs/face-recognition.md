@@ -134,8 +134,8 @@ buffalo_l        https://github.com/deepinsight/insightface/releases/download/v0
 `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` or `HUGGINGFACE_TOKEN` is set.
 
 The ONNX Runtime library is found by `ensure_onnx_runtime()`: `ORT_DYLIB_PATH`, then, on a
-Jetson, the GPU runtime `bash scripts/giap.sh onnxruntime build` installs under
-`<data_dir>/lib/onnxruntime-gpu/<version>/`, then system locations, then a previously
+Jetson, the GPU runtime under `<data_dir>/lib/onnxruntime-gpu/<version>/` (a source build from
+`bash scripts/giap.sh onnxruntime build` first, then NVIDIA's package from `... onnxruntime install`), then system locations, then a previously
 downloaded copy, then an automatic download. If it still fails to load, face recognition logs
 why and stays off.
 

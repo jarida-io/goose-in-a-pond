@@ -50,7 +50,7 @@ world() {
   export ORTGPU_TEGRA_RELEASE="$W/nv_tegra_release" ORTGPU_DT_COMPATIBLE="$W/compatible"
   export ORTGPU_CUDA_HOME="$W/cuda" ORTGPU_NV_HOME="$W/nvlib" ORTGPU_NV_INCLUDE="$W/inc" ORTGPU_MEMINFO="$W/meminfo"
   export ORTGPU_POND_BIN="$W/no-pond" ORTGPU_SYSTEM_UNIT="$W/no-unit"
-  unset DRY_RUN FAKE_BUILD_RC FAKE_MEM_AFTER_STOP FAKE_DF_KB FAKE_TAG_COMMIT FAKE_OOM_RUNS FAKE_BUILD_TAG
+  unset DRY_RUN FAKE_CURL_RC FAKE_BUILD_RC FAKE_MEM_AFTER_STOP FAKE_DF_KB FAKE_TAG_COMMIT FAKE_OOM_RUNS FAKE_BUILD_TAG
   : > "$TOOL_LOG"
   printf '# R36 (release), REVISION: 4.7\n' > "$W/nv_tegra_release"
   printf 'nvidia,p3768-0000+p3767-0005\000nvidia,tegra234\000' > "$W/compatible"
@@ -95,8 +95,23 @@ case "$*" in
   "-m venv "*) d="$3"; mkdir -p "$d/bin"
     printf "#!/bin/sh\necho \"venv-python \$*\" >> \"\$TOOL_LOG\"\nprintf \"#!/bin/sh\\\\n\" > \"%s/bin/cmake\"; chmod +x \"%s/bin/cmake\"\n" "$d" "$d" > "$d/bin/python3"
     chmod +x "$d/bin/python3" ;;
+  "-I -m zipfile -e "*) d="$6/onnxruntime"; mkdir -p "$d/capi"
+    for l in libonnxruntime.so.1.24.0 libonnxruntime_providers_shared.so libonnxruntime_providers_cuda.so libonnxruntime_providers_tensorrt.so; do
+      echo "packaged $l" > "$d/capi/$l"; done
+    echo "MIT License" > "$d/LICENSE"; echo notices > "$d/ThirdPartyNotices.txt" ;;
   *) echo "python3 $*" >> "$TOOL_LOG" ;;
 esac'
+  # curl: the package is a few fixed bytes, and a header is a comment naming it.
+  fake "$W/bin/curl" '
+echo "curl $*" >> "$TOOL_LOG"
+[ "${FAKE_CURL_RC:-0}" = 0 ] || exit "$FAKE_CURL_RC"
+for a; do last="$a"; done
+o=""; prev=""; for a; do [ "$prev" = -o ] && o="$a"; prev="$a"; done
+case "$last" in
+  *.whl) echo "the package" > "$o" ;;
+  *.h) echo "/* ${last##*/} */" > "$o" ;;
+esac
+exit 0'
   # git: a clone is a tree shaped like ONNX Runtime with a build.sh that leaves the libraries.
   fake "$W/bin/git" '
 echo "git $*" >> "$TOOL_LOG"
@@ -447,7 +462,7 @@ t_status_reports_the_build_and_the_install() {
   world; stubs
   ortgpu_status
   contains "$(logged)" "not installed: the pond runs its ONNX models on the CPU" || return 1
-  contains "$(logged)" "bash scripts/giap.sh onnxruntime build" || return 1
+  contains "$(logged)" "bash scripts/giap.sh onnxruntime install" || return 1
   export FAKE_BUILD_RC=1 FAKE_MEM_AFTER_STOP=5972
   ( ortgpu_build_run ) >/dev/null
   stubs; ortgpu_status
@@ -455,9 +470,95 @@ t_status_reports_the_build_and_the_install() {
   export FAKE_BUILD_RC=0
   ( ortgpu_build_run ) >/dev/null
   stubs; ortgpu_status
-  contains "$(logged)" "ok: installed: 8 files match MANIFEST.sha256" || return 1
+  contains "$(logged)" "ok: installed (build): 8 files match MANIFEST.sha256" || return 1
   contains "$(logged)" "last build finished" || return 1
   contains "$(logged)" "wheel from the same build: $(ortgpu_home)/dist/"
+}
+
+# ── NVIDIA's package ─────────────────────────────────────────────────────────
+
+# The fakes' bytes stand in for the real package and headers, so their checksums are the pins here.
+pkg_world() {
+  world; stubs
+  ORTGPU_PKG_SHA256="$(printf 'the package\n' | sha256sum 2>/dev/null | cut -d' ' -f1)"
+  [ -n "$ORTGPU_PKG_SHA256" ] || ORTGPU_PKG_SHA256="$(printf 'the package\n' | shasum -a 256 | cut -d' ' -f1)"
+  _ortgpu_header_sha256() { printf '/* %s */\n' "$1" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1; }
+}
+
+t_the_package_version_is_one_the_server_loads() {
+  world
+  contains "$(sed -n 's/^const ORT_GPU_VERSIONS: &\[&str\] = &\[\(.*\)\];/\1/p' "$REPO/crates/pond-server/src/main.rs")" "\"$ORTGPU_PKG_VERSION\"" || return 1
+  eq "${#ORTGPU_PKG_SHA256}" 64
+}
+
+t_the_package_installs_verified_with_its_checksum_in_the_manifest() {
+  pkg_world
+  ortgpu_pkg_install || { logged; return 1; }
+  ortgpu_verify "$(ortgpu_pkg_dir)" || { echo "$ORTGPU_VERIFY_PROBLEMS"; return 1; }
+  eq "$ORTGPU_VERIFY_FILES" 8 || return 1
+  contains "$ORTGPU_VERIFY_HEADER" "onnxruntime-gpu 1.24.0 | package $ORTGPU_PKG_FILE sha256 $ORTGPU_PKG_SHA256 |" || return 1
+  contains "$ORTGPU_VERIFY_HEADER" "| tensorrt 10.3.0.30 |" || return 1
+  [ ! -d "$(ortgpu_download_dir)" ] || { echo "the download was left behind"; return 1; }
+  lacks "$(tools_log)" "systemctl" || return 1
+  ortgpu_state; eq "$ORTGPU_STATE" present || return 1
+  eq "$ORTGPU_STATE_FROM" package
+}
+
+t_a_package_that_does_not_match_its_checksum_installs_nothing() {
+  pkg_world
+  ORTGPU_PKG_SHA256="0000000000000000000000000000000000000000000000000000000000000000"
+  ! ortgpu_pkg_install || return 1
+  contains "$(logged)" "does not match its pinned checksum; nothing was installed" || return 1
+  [ ! -d "$(ortgpu_pkg_dir)" ] || { echo "installed anyway"; return 1; }
+  [ ! -d "$(ortgpu_download_dir)" ] || { echo "the download was left behind"; return 1; }
+}
+
+t_a_failed_download_installs_nothing() {
+  pkg_world
+  export FAKE_CURL_RC=22
+  ! ortgpu_pkg_install || return 1
+  contains "$(logged)" "the download failed; nothing was installed" || return 1
+  [ ! -d "$(ortgpu_pkg_dir)" ]
+}
+
+t_a_current_package_downloads_nothing_and_a_new_tensorrt_takes_it_again() {
+  pkg_world
+  ortgpu_pkg_install >/dev/null || return 1
+  : > "$TOOL_LOG"; stubs
+  ortgpu_pkg_install || return 1
+  lacks "$(tools_log)" "curl" || return 1
+  contains "$(logged)" "is installed: 8 files verified" || return 1
+  printf '#define NV_TENSORRT_MAJOR 10\n#define NV_TENSORRT_MINOR 3\n#define NV_TENSORRT_PATCH 0\n#define NV_TENSORRT_BUILD 31\n' > "$W/inc/NvInferVersion.h"
+  : > "$TOOL_LOG"
+  ortgpu_pkg_install >/dev/null || return 1
+  contains "$(tools_log)" "$ORTGPU_PKG_URL" || return 1
+  contains "$(sed -n 1p "$(ortgpu_pkg_dir)/MANIFEST.sha256")" "| tensorrt 10.3.0.31 |"
+}
+
+t_the_package_is_only_for_jetpack_6() {
+  pkg_world
+  printf '# R35 (release), REVISION: 4.1\n' > "$W/nv_tegra_release"
+  ! ortgpu_pkg_install || return 1
+  contains "$(logged)" "runs L4T R35; the package is built for JetPack 6 (R36)" || return 1
+  lacks "$(tools_log)" "curl"
+}
+
+t_a_dry_run_downloads_nothing() {
+  pkg_world
+  export DRY_RUN=true
+  ortgpu_pkg_install || return 1
+  contains "$(logged)" "would download $ORTGPU_PKG_URL" || return 1
+  lacks "$(tools_log)" "curl"
+}
+
+t_a_source_build_is_the_state_when_both_are_installed() {
+  pkg_world
+  ortgpu_pkg_install >/dev/null || return 1
+  mk_out "$W/out"
+  ortgpu_package "$W/out" "$W/srcfiles" "$(ortgpu_install_dir)" "$(HEADER)" >/dev/null
+  ortgpu_state
+  eq "$ORTGPU_STATE_FROM" build || return 1
+  eq "$ORTGPU_STATE_DIR" "$(ortgpu_install_dir)"
 }
 
 # ── native: real ELF libraries, loaded through the device's search path ──────

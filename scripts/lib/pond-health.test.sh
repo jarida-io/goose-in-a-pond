@@ -130,6 +130,21 @@ t_kv_counts_the_days_snapshot_events() {
     && eq "$POND_KV_REASON" "no window checkpoint at or before the stable prefix"
 }
 
+t_turns_that_began_without_the_cache_are_counted() {
+  world; pond_turn_cache_state "$LOG"; eq "$POND_TURNS" 0 || return 1
+  nul
+  # A chat turn that reused nothing, one that reused most, and a second inference of a turn.
+  line 'INFO giap::trace: kind="inference" session_id=9678b92a-1735-4cbe-a554-cc2eb940e109 n=1 gap_ms=0 engine_ttft_ms=12426 engine_prefill_ms=12404 prompt_tokens=6298 reused_tokens=0 decoded_tokens=6298'
+  line 'INFO giap::trace: kind="inference" session_id=9678b92a-1735-4cbe-a554-cc2eb940e109 n=1 gap_ms=0 engine_ttft_ms=1800 engine_prefill_ms=1790 prompt_tokens=7000 reused_tokens=6500 decoded_tokens=500'
+  line 'INFO giap::trace: kind="inference" session_id=9678b92a-1735-4cbe-a554-cc2eb940e109 n=2 gap_ms=10 engine_ttft_ms=2339 engine_prefill_ms=2300 prompt_tokens=8274 reused_tokens=0 decoded_tokens=8274'
+  # Scheduled and prewarm sessions are not conversations.
+  line 'INFO giap::trace: kind="inference" session_id=sched-2b4dd105-f885-4065-8e62-f996bcd2e8c7-1797436800 n=1 gap_ms=0 engine_ttft_ms=6981 prompt_tokens=3525 reused_tokens=0'
+  line 'INFO giap::trace: kind="inference" session_id=prewarm-1797431601918-1 n=1 gap_ms=0 engine_ttft_ms=21215 prompt_tokens=11575 reused_tokens=0'
+  line 'INFO giap::trace: kind="inference" session_id=4f0c1d2e-0000-4000-8000-000000000000 n=1 gap_ms=0 engine_ttft_ms=13050 engine_prefill_ms=13000 prompt_tokens=7136 reused_tokens=1000 decoded_tokens=6136'
+  pond_turn_cache_state "$LOG"
+  eq "$POND_TURNS" 3 && eq "$POND_TURNS_COLD" 2 && eq "$POND_TURNS_COLD_TTFT_S" 12
+}
+
 # ── nvmap ────────────────────────────────────────────────────────────────────
 
 # module <signed|unsigned>: an nvmap.ko the fake modinfo reports.
@@ -171,8 +186,8 @@ t_every_function_survives_install_sh_options() {
   world; module signed
   out="$(
     set -euo pipefail; IFS=$'\n\t'
-    pond_engine_state "$W/none" linux; pond_mtp_state "$W/none"; pond_kv_state "$W/none"
-    : > "$LOG"; pond_engine_state "$LOG" linux; pond_mtp_state "$LOG"; pond_kv_state "$LOG"
+    pond_engine_state "$W/none" linux; pond_mtp_state "$W/none"; pond_kv_state "$W/none"; pond_turn_cache_state "$W/none"
+    : > "$LOG"; pond_engine_state "$LOG" linux; pond_mtp_state "$LOG"; pond_kv_state "$LOG"; pond_turn_cache_state "$LOG"
     line "$CUDA"; turn 31.6 "drafter=true draft_accept_rate=0.8"
     pond_mtp_state "$LOG"
     jetson_nvmap_state 36.4.7
