@@ -49,6 +49,10 @@ const MAX_PER_VISIT: usize = 3;
 const WHOLESALE: f64 = 0.35;
 /// Share of a left parcel's cells back to how they were before that means it has gone.
 const GONE_SHARE: f64 = 0.7;
+/// How long a candidate waits for a second look before it is announced. On the Jetson a change
+/// beside the thing really left vanished 3 s after the scene settled and was announced and then
+/// "taken away" (2026-12-16); a thing left on the floor is still there 10 s later.
+const CONFIRM_AFTER: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SceneChange {
@@ -65,6 +69,26 @@ struct LeftThing {
     before: Vec<(usize, u8)>,
 }
 
+impl LeftThing {
+    /// Whether most of its cells look as they did before it was left.
+    fn returned(&self, grid: &[u8]) -> bool {
+        let back = self
+            .before
+            .iter()
+            .filter(|(cell, was)| grid[*cell].abs_diff(*was) <= CELL_DELTA)
+            .count();
+        back as f64 >= self.before.len() as f64 * GONE_SHARE
+    }
+}
+
+/// A candidate waiting for its second look.
+#[derive(Debug)]
+struct Pending {
+    thing: LeftThing,
+    bbox: FractionBox,
+    found_at: Instant,
+}
+
 #[derive(Debug, Default)]
 pub struct SceneWatch {
     reference: Option<Vec<u8>>,
@@ -73,6 +97,7 @@ pub struct SceneWatch {
     /// A person was in view since the reference was taken: look for what they left.
     visited: bool,
     left: Vec<LeftThing>,
+    pending: Vec<Pending>,
     next_id: u64,
 }
 
@@ -119,12 +144,7 @@ impl SceneWatch {
 
         // What was left and is gone again.
         self.left.retain(|thing| {
-            let back = thing
-                .before
-                .iter()
-                .filter(|(cell, was)| grid[*cell].abs_diff(*was) <= CELL_DELTA)
-                .count();
-            let gone = back as f64 >= thing.before.len() as f64 * GONE_SHARE;
+            let gone = thing.returned(grid);
             if gone {
                 // The reference held it since it was left; its place is empty again.
                 for &(cell, was) in &thing.before {
@@ -134,6 +154,31 @@ impl SceneWatch {
             }
             !gone
         });
+
+        // Candidates given their second look: still there is announced, gone again is dropped.
+        let (due, waiting): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|p| now.duration_since(p.found_at) >= CONFIRM_AFTER);
+        self.pending = waiting;
+        for Pending { thing, bbox, .. } in due {
+            if thing.returned(grid) {
+                for &(cell, was) in &thing.before {
+                    reference[cell] = was;
+                }
+                tracing::info!(
+                    kind = "scene_checked",
+                    outcome = "gone_before_confirmed",
+                    x = bbox.x,
+                    y = bbox.y,
+                    w = bbox.w,
+                    h = bbox.h,
+                    "a changed region was gone again at its second look"
+                );
+            } else {
+                changes.push(SceneChange::Left { id: thing.id, bbox });
+                self.left.push(thing);
+            }
+        }
 
         if self.visited {
             self.visited = false;
@@ -187,8 +232,11 @@ impl SceneWatch {
                         self.next_id += 1;
                         let id = self.next_id;
                         let before = region.iter().map(|&cell| (cell, reference[cell])).collect();
-                        self.left.push(LeftThing { id, before });
-                        changes.push(SceneChange::Left { id, bbox });
+                        self.pending.push(Pending {
+                            thing: LeftThing { id, before },
+                            bbox,
+                            found_at: now,
+                        });
                     }
                 }
                 if looked == 0 {
@@ -319,9 +367,20 @@ mod tests {
         let t1 = t0 + Duration::from_secs(10);
         let early = frames(&mut watch, t1, 20, &box_left, false);
         assert!(early.is_empty(), "not before it has been still: {early:?}");
-        let found = frames(
+        let unconfirmed = frames(
             &mut watch,
             t1 + Duration::from_secs(20),
+            9,
+            &box_left,
+            false,
+        );
+        assert!(
+            unconfirmed.is_empty(),
+            "not before its second look: {unconfirmed:?}"
+        );
+        let found = frames(
+            &mut watch,
+            t1 + Duration::from_secs(29),
             3,
             &box_left,
             false,
@@ -397,7 +456,7 @@ mod tests {
         let left = frames(
             &mut watch,
             t0 + Duration::from_secs(8),
-            25,
+            35,
             &box_left,
             false,
         );
@@ -405,10 +464,10 @@ mod tests {
             [SceneChange::Left { id, .. }] => *id,
             other => panic!("{other:?}"),
         };
-        frames(&mut watch, t0 + Duration::from_secs(33), 2, &box_left, true); // collected
+        frames(&mut watch, t0 + Duration::from_secs(43), 2, &box_left, true); // collected
         let taken = frames(
             &mut watch,
-            t0 + Duration::from_secs(35),
+            t0 + Duration::from_secs(45),
             25,
             &scene(100),
             false,
@@ -476,12 +535,38 @@ mod tests {
                 grid[row * W + col] = 200;
             }
         }
-        let found = frames(&mut watch, t0 + Duration::from_secs(8), 25, &grid, false);
+        let found = frames(&mut watch, t0 + Duration::from_secs(8), 35, &grid, false);
         assert_eq!(found.len(), 1, "only the block: {found:?}");
         let SceneChange::Left { bbox, .. } = found[0] else {
             panic!("{found:?}")
         };
         assert!((bbox.x - 30.0 / 64.0).abs() < 1e-6, "{bbox:?}");
+    }
+
+    #[test]
+    fn a_change_gone_again_before_its_second_look_is_never_announced() {
+        let mut watch = SceneWatch::default();
+        let t0 = Instant::now();
+        frames(&mut watch, t0, 6, &scene(100), false);
+        frames(
+            &mut watch,
+            t0 + Duration::from_secs(6),
+            2,
+            &scene(100),
+            true,
+        );
+        // The Jetson's case: a shadow where the person went out, still for 20 s, gone 3 s later.
+        let shadow = with_block(100, 14, 22, 5, 13, 40);
+        let settled = frames(&mut watch, t0 + Duration::from_secs(8), 23, &shadow, false);
+        assert!(settled.is_empty(), "{settled:?}");
+        let after = frames(
+            &mut watch,
+            t0 + Duration::from_secs(31),
+            30,
+            &scene(100),
+            false,
+        );
+        assert!(after.is_empty(), "neither left nor taken: {after:?}");
     }
 
     #[test]
@@ -512,7 +597,7 @@ mod tests {
                 both[row * W + col] = 20;
             }
         }
-        let found = frames(&mut watch, t0 + Duration::from_secs(8), 25, &both, false);
+        let found = frames(&mut watch, t0 + Duration::from_secs(8), 35, &both, false);
         let lefts = found
             .iter()
             .filter(|c| matches!(c, SceneChange::Left { .. }))
@@ -539,7 +624,7 @@ mod tests {
                 moved[row * W + col] = 200;
             }
         }
-        let found = frames(&mut watch, t0 + Duration::from_secs(8), 25, &moved, false);
+        let found = frames(&mut watch, t0 + Duration::from_secs(8), 35, &moved, false);
         let boxes: Vec<FractionBox> = found
             .iter()
             .filter_map(|c| match c {

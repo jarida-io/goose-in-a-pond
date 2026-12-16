@@ -1426,8 +1426,9 @@ find parcels instead:
   that differs from the empty scene, largest first and at most three a visit, is a candidate
   when it covers between 0.2% and 25% of the picture, reaches less than 90% across it, and is
   not a sliver (at most 3 grid cells across and three times as long: a door's edge, a shadow, a
-  person at the frame's edge). A change over more than 35% of the picture is the light or the
-  camera, and only moves the reference on. Each decision is logged as `scene_checked` with its
+  person at the frame's edge). A candidate gets a second look 10 s later and is dropped (outcome
+  `gone_before_confirmed`) when its region looks as it did before. A change over more than 35% of
+  the picture is the light or the camera, and only moves the reference on. Each decision is logged as `scene_checked` with its
   `outcome`.
 
 Each candidate is shown once to the pond's own picture model (`ParcelJudge`, on the inference
