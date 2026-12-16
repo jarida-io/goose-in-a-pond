@@ -855,7 +855,8 @@ a device already theirs (or the main member does). Nothing changes until then. C
 | `POST /device-links/{id}/decline` | | `{id, approved: false, retired: []}` |
 
 The member's phones get an `action_required` notice opening Devices with
-`{"action": "device_link", "request_id": ...}`.
+`{"action": "device_link", "request_id": ..., "quiet_pass": true}`: it goes out in quiet hours too, since
+the member asked for it at the dashboard just then and it lapses in ten minutes.
 The routes that change the lock or answer a request take the main member's own device, or any
 member's device whose My Pond unlock is live; others get `403 pairing_main_member_only`. The PIN is
 kept as a PBKDF2 verifier; five wrong tries are free, then one per 30 s, doubling to one per hour.

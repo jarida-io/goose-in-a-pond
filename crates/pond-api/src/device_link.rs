@@ -130,6 +130,12 @@ fn link_notice(request: &DeviceLinkRequest) -> Notification {
     let mut fields = serde_json::Map::new();
     fields.insert("action".into(), json!("device_link"));
     fields.insert("request_id".into(), json!(request.id));
+    // The member asked for this at the dashboard just now, and it lasts ten minutes: held for the
+    // morning it would only ever lapse.
+    fields.insert(
+        pond_core::mcp::domain::notice_delivery::QUIET_PASS_KEY.into(),
+        json!(true),
+    );
     Notification {
         id: format!("device-link-{}", request.id),
         target: String::new(),
@@ -371,4 +377,27 @@ pub async fn decline(
     Path(id): Path<String>,
 ) -> Response {
     answer(state, principal, id, false).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pond_core::mcp::domain::notice_delivery::passes_quiet_hours;
+
+    #[test]
+    fn a_link_request_reaches_the_member_in_quiet_hours() {
+        let request = DeviceLinkRequest::new(
+            "r1".into(),
+            "pond-desktop-df03baaa".into(),
+            "Pond dashboard".into(),
+            "emmanuel".into(),
+            Utc::now(),
+        );
+        let notice = link_notice(&request);
+        assert!(
+            passes_quiet_hours(&notice),
+            "asked for just now and gone in ten minutes, it must not wait for the morning"
+        );
+        assert_eq!(notice.category, "action_required");
+    }
 }
