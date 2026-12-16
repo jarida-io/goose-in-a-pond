@@ -1422,10 +1422,13 @@ find parcels instead:
   it waited.
 - **A change in the empty scene** (`scene.rs`), for what the detector cannot name: a cardboard
   box, a sack, a soft bag. The pond keeps the motion check's luma grid of the scene while nobody
-  is in it. Once a person has come and gone and the scene has been still for 20 s, the largest
-  compact region that differs from the empty scene (between 0.2% and 25% of the picture) is a
-  candidate. A change over more than 35% of the picture is the light or the camera, and only
-  moves the reference on.
+  is in it. Once a person has come and gone and the scene has been still for 20 s, each region
+  that differs from the empty scene, largest first and at most three a visit, is a candidate
+  when it covers between 0.2% and 25% of the picture, reaches less than 90% across it, and is
+  not a sliver (at most 3 grid cells across and three times as long: a door's edge, a shadow, a
+  person at the frame's edge). A change over more than 35% of the picture is the light or the
+  camera, and only moves the reference on. Each decision is logged as `scene_checked` with its
+  `outcome`.
 
 Each candidate is shown once to the pond's own picture model (`ParcelJudge`, on the inference
 bus's Task lane, waited for at most 30 s) with where to look. It is dropped when the model says

@@ -30,6 +30,19 @@ const MAX_REGION: f64 = 0.25;
 /// A region reaching across this share of the picture's height or width is a curtain, a door or
 /// a moved piece of furniture, not something left on the floor.
 const SPAN: f32 = 0.9;
+/// A region this many cells across or fewer, and at least [`SLIVER_RATIO`] times as long, is a
+/// sliver: a door's edge, a shadow's line, a person at the frame's edge. On the Jetson a strip two
+/// cells wide down the top-left corner was announced as a second parcel beside the real one
+/// (2026-12-16) and "taken away" 21 s later. Something left on the floor is closer to square.
+const SLIVER_CELLS: usize = 3;
+const SLIVER_RATIO: usize = 3;
+
+/// Whether a region `cells_w` by `cells_h` cells is a sliver rather than a thing.
+fn is_sliver(cells_w: usize, cells_h: usize) -> bool {
+    let (short, long) = (cells_w.min(cells_h), cells_w.max(cells_h));
+    short <= SLIVER_CELLS && long >= SLIVER_RATIO * short
+}
+
 /// Candidates taken from one visit at most: each costs a look by the picture model.
 const MAX_PER_VISIT: usize = 3;
 /// A change over more of the picture than this is the light or the camera.
@@ -141,11 +154,18 @@ impl SceneWatch {
                         break;
                     }
                     looked += 1;
-                    let bbox = bounds(&region, w, grid.len() / w);
+                    let h = grid.len() / w;
+                    let bbox = bounds(&region, w, h);
+                    let (cells_w, cells_h) = (
+                        (bbox.w * w as f32).round() as usize,
+                        (bbox.h * h as f32).round() as usize,
+                    );
                     let outcome = if area > MAX_REGION {
                         "too_large"
                     } else if bbox.w >= SPAN || bbox.h >= SPAN {
                         "spans_the_picture"
+                    } else if is_sliver(cells_w, cells_h) {
+                        "sliver"
                     } else if candidates >= MAX_PER_VISIT {
                         "over_the_limit"
                     } else {
@@ -434,6 +454,44 @@ mod tests {
             wall.is_empty(),
             "half the picture is not a parcel: {wall:?}"
         );
+    }
+
+    #[test]
+    fn a_thin_strip_is_a_sliver_and_a_compact_thing_beside_it_is_still_found() {
+        let mut watch = SceneWatch::default();
+        let t0 = Instant::now();
+        frames(&mut watch, t0, 6, &scene(100), false);
+        frames(
+            &mut watch,
+            t0 + Duration::from_secs(6),
+            2,
+            &scene(100),
+            true,
+        );
+        // The Jetson's case: two cells wide, eight tall, down the top-left corner, with a
+        // parcel-sized block left on the floor.
+        let mut grid = with_block(100, 0, 0, 2, 8, 200);
+        for row in 26..31 {
+            for col in 30..36 {
+                grid[row * W + col] = 200;
+            }
+        }
+        let found = frames(&mut watch, t0 + Duration::from_secs(8), 25, &grid, false);
+        assert_eq!(found.len(), 1, "only the block: {found:?}");
+        let SceneChange::Left { bbox, .. } = found[0] else {
+            panic!("{found:?}")
+        };
+        assert!((bbox.x - 30.0 / 64.0).abs() < 1e-6, "{bbox:?}");
+    }
+
+    #[test]
+    fn slivers_are_thin_and_long_and_small_squares_are_not() {
+        assert!(is_sliver(2, 8));
+        assert!(is_sliver(1, 3));
+        assert!(is_sliver(12, 3));
+        assert!(!is_sliver(3, 3));
+        assert!(!is_sliver(4, 14), "wider than a sliver");
+        assert!(!is_sliver(2, 5), "not three times as long");
     }
 
     #[test]
