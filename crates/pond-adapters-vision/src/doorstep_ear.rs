@@ -4,7 +4,7 @@
 //! Each camera has its own ear: the main camera's while `vision_listen_for_deliveries` is on, and
 //! an extra camera's while its `listen_for_deliveries` is, all with vision and camera consent. The audio is
 //! read from ffmpeg as 16 kHz mono and held only in memory: a speech detector marks where
-//! someone speaks, and only while the camera has seen a person in the last
+//! someone speaks, and only while the camera has a person in view or had one within the last
 //! [`PERSON_WINDOW`](pond_core::user_data::services::delivery_speech::PERSON_WINDOW) is a segment
 //! cut and written down. A transcript without a delivery word is dropped unasked; one with a
 //! word goes to the model, and one event is recorded per visit.
@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 use chrono::Utc;
-use futures::StreamExt;
 use pond_core::shared::ports::event_bus::{BusEvent, EventBus};
 use pond_core::user_data::domain::sensor::CameraEvent;
 use pond_core::user_data::domain::settings::Settings;
@@ -366,9 +365,6 @@ pub struct DoorstepEar {
     detector: DetectorFactory,
 }
 
-/// When each camera last saw a person.
-type LastPeople = Arc<Mutex<HashMap<String, Instant>>>;
-
 impl DoorstepEar {
     pub fn new(
         settings: Arc<dyn SettingsRepository>,
@@ -385,8 +381,6 @@ impl DoorstepEar {
     /// Runs for the life of the server: starts an ear for each camera the settings ask for,
     /// restarts one whose audio address changed, and stops one no longer asked for.
     pub async fn run(self) {
-        let last_people: LastPeople = Arc::new(Mutex::new(HashMap::new()));
-        tokio::spawn(follow_people(self.parts.bus.clone(), last_people.clone()));
         let mut running: HashMap<String, (String, tokio::task::JoinHandle<()>)> = HashMap::new();
         loop {
             let wanted = match self.settings.get().await {
@@ -422,27 +416,11 @@ impl DoorstepEar {
                         spec.camera_id.clone(),
                         self.parts.clone(),
                         self.detector.clone(),
-                        last_people.clone(),
                     ));
                     running.insert(spec.camera_id, (spec.source, task));
                 }
             }
             tokio::time::sleep(SETTINGS_POLL).await;
-        }
-    }
-}
-
-/// Notes when each camera last saw a person, from the bus.
-async fn follow_people(bus: Arc<dyn EventBus>, last_people: LastPeople) {
-    let mut events = bus.subscribe();
-    while let Some(event) = events.next().await {
-        if let BusEvent::Camera(e) = event {
-            if e.event_type == "person" {
-                last_people
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(e.camera_id, Instant::now());
-            }
         }
     }
 }
@@ -453,8 +431,8 @@ async fn stream_forever(
     camera_id: String,
     parts: EarParts,
     detector: DetectorFactory,
-    last_people: LastPeople,
 ) {
+    let registry = parts.registry.clone();
     let (segments, mut queue) = mpsc::channel::<Vec<f32>>(1);
     let worker = {
         let camera_id = camera_id.clone();
@@ -477,13 +455,7 @@ async fn stream_forever(
                     &camera_id,
                     &mut process.stdout,
                     vad,
-                    || {
-                        last_people
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .get(&camera_id)
-                            .copied()
-                    },
+                    || registry.person_seen_at(&camera_id),
                     &segments,
                 )
                 .await;

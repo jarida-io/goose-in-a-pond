@@ -11,7 +11,6 @@ pond-core   = { workspace = true }
 anyhow      = { workspace = true }
 async-trait = { workspace = true }
 chrono      = { workspace = true }
-futures     = { workspace = true }
 image       = { workspace = true }
 pond-voice  = { path = "../pond-voice" }
 serde       = { workspace = true }
@@ -23,5 +22,6 @@ zune-jpeg   = { workspace = true }
 
 [dev-dependencies]
 pond-core = { workspace = true, features = ["test-mocks"] }
+futures   = { workspace = true }
 tempfile  = { workspace = true }
 tokio     = { workspace = true }
