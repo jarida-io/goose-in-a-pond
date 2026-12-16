@@ -370,6 +370,11 @@ coordinates (`kind=location_from_phone`, `kind=weather_place`).
 | Method | Path | Auth | Also | Summary |
 |---|---|---|---|---|
 | GET | /devices/self | token | paired device | The caller's device and its member |
+| GET | /devices/self/link | token | paired device | Whether this dashboard waits on a link, and, while it is nobody's, the members it may ask to become |
+| POST | /devices/self/link | token | unlinked dashboard | Ask to become a member's; only that member's phones are told |
+| GET | /device-links | token | the member, or the main member | Link requests the caller may answer |
+| POST | /device-links/{id}/approve | token | the member, or the main member | The dashboard becomes that member's; their dashboards unseen for 7 days are retired |
+| POST | /device-links/{id}/decline | token | the member, or the main member | Turn it away |
 | POST | /devices/{id}/push-token | token | own device | Set the device's push token |
 | DELETE | /devices/{id}/push-token | token | own device | Remove it |
 | GET | /notifications/stream | token | own device | Notifications for one device (SSE) |
@@ -832,6 +837,25 @@ pairing_request: {request_id, claim_secret, expires_at}}` with no tokens. The ph
 
 A request lasts ten minutes and at most five wait at once. Each one raises the household alert "A
 phone asks to pair", whose `data` is `{open: "devices", action: "pairing_request", request_id}`.
+
+### Linking a dashboard to its member
+
+A dashboard keeps its client id in the browser's storage, which is per address, so a new address,
+another browser or cleared site data pairs it again as a device that belongs to nobody, and it then
+reads only the conversations bound to nobody. It asks to become a member's; the member answers from
+a device already theirs (or the main member does). Nothing changes until then. Code:
+`crates/pond-api/src/device_link.rs`, rules in `pond_core::user_data::domain::device_link`.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /devices/self/link` | | `{device_id, name, device_type, linked_to: {id, name}\|null, pending: {request_id, profile_id, name, expires_at}\|null, members: [{id, name}]}`; `members` is empty once linked; guests are never offered |
+| `POST /devices/self/link` | `{profile_id}` | `{request_id, expires_at, delivered}`. 409 `not_a_dashboard` from a phone, 409 `already_linked`, 400 `not_a_member`. Asking again replaces the open request. `delivered` false means none of that member's phones could be told |
+| `GET /device-links` | | `{requests: [{id, device_id, device_name, profile_id, created_at, expires_at}]}`, only those the caller may answer; empty from an unattributed device |
+| `POST /device-links/{id}/approve` | | `{id, approved: true, retired: [device_id]}`. 403 `not_yours_to_answer`, 404 `no_such_request` once answered or after 10 minutes |
+| `POST /device-links/{id}/decline` | | `{id, approved: false, retired: []}` |
+
+The member's phones get an `action_required` notice opening Devices with
+`{"action": "device_link", "request_id": ...}`.
 The routes that change the lock or answer a request take the main member's own device, or any
 member's device whose My Pond unlock is live; others get `403 pairing_main_member_only`. The PIN is
 kept as a PBKDF2 verifier; five wrong tries are free, then one per 30 s, doubling to one per hour.

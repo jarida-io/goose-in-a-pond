@@ -10,6 +10,7 @@ pub mod device_attribution;
 pub mod device_commissioning;
 pub mod device_control;
 pub mod device_controller;
+pub mod device_link;
 pub mod device_registry;
 pub mod dont_list;
 pub mod draft;

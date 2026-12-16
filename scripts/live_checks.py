@@ -173,8 +173,8 @@ def setup_code(*args):
     return out.stdout.strip() if out.returncode == 0 else None
 
 
-def member_token(profile_id, client_id):
-    """The token of a phone paired as `profile_id`, or None. These checks call through the
+def member_token(profile_id, client_id, client_type="gotg"):
+    """The token of a phone paired as `profile_id` (`None`: bound to nobody), or None. These checks call through the
     loopback bypass, which identifies nobody: once the household has two members that caller is
     a guest, so an owner-only action has to come from the owner's own device. A pairing claims
     a fresh pond, so the claim is put back as it was found."""
@@ -187,7 +187,8 @@ def member_token(profile_id, client_id):
     code, body = call(
         "POST",
         "/api/v1/handshake/pairing-code",
-        {"profile_id": profile_id, "test": True, "approved": True},
+        ({"profile_id": profile_id} if profile_id else {"unattributed": True})
+        | {"test": True, "approved": True},
         headers=host,
     )
     if code != 200:
@@ -207,7 +208,7 @@ def member_token(profile_id, client_id):
         return answer
 
     try:
-        result = pond_cpace.pair(via, pairing_code, pin, client_id)
+        result = pond_cpace.pair(via, pairing_code, pin, client_id, client_type=client_type)
     except (AssertionError, RuntimeError) as e:
         check("pair %s" % client_id, False, str(e))
         return None
@@ -226,6 +227,54 @@ def new_profile(name):
         check("create profile %s" % name, False, "HTTP %s: %s" % (code, body))
         return None
     return body["id"]
+
+
+# ── Linking a dashboard to its member ────────────────────────────────────────
+
+def section_dashboard_linking(jerry, liz):
+    """A dashboard nobody owns asks to become Jerry's; only a device of Jerry's (or the main
+    member's) can say yes, and until then the dashboard reads as nobody."""
+    dash = member_token(None, "live-dashboard", client_type="desktop")
+    jerry_phone = member_token(jerry, "live-jerry-link-phone")
+    liz_phone = member_token(liz, "live-liz-link-phone")
+    if not (dash and jerry_phone and liz_phone):
+        return
+    code, body = call("GET", "/api/v1/devices/self/link", token=dash)
+    expect("an unpaired-to-anyone dashboard says it is nobody's", code, 200, body,
+           ("not linked", lambda b: b.get("linked_to") is None),
+           ("offers the members", lambda b: {jerry, liz} <= {m["id"] for m in b.get("members", [])}))
+    code, body = call("POST", "/api/v1/devices/self/link", {"profile_id": "nobody"}, token=dash)
+    expect("a link to someone who is not a member is refused", code, 400, body,
+           ("says why", lambda b: b.get("error") == "not_a_member"))
+    code, body = call("POST", "/api/v1/devices/self/link", {"profile_id": jerry}, token=dash)
+    if not expect("the dashboard asks to become Jerry's", code, 200, body,
+                  ("names the request", lambda b: bool(b.get("request_id")))):
+        return
+    request_id = body["request_id"]
+    code, body = call("GET", "/api/v1/device-links", token=dash)
+    expect("the asking dashboard cannot see, let alone answer, its own request", code, 200, body,
+           ("nothing to answer", lambda b: b.get("requests") == []))
+    code, body = call("POST", "/api/v1/device-links/%s/approve" % request_id, token=liz_phone)
+    expect("another member's phone cannot approve it", code, 403, body,
+           ("says why", lambda b: b.get("error") == "not_yours_to_answer"))
+    code, body = call("GET", "/api/v1/device-links", token=jerry_phone)
+    expect("Jerry's phone sees the request", code, 200, body,
+           ("listed", lambda b: request_id in [r["id"] for r in b.get("requests", [])]))
+    code, body = call("POST", "/api/v1/device-links/%s/approve" % request_id, token=jerry_phone)
+    expect("Jerry's phone approves it", code, 200, body,
+           ("approved", lambda b: b.get("approved") is True))
+    code, body = call("GET", "/api/v1/devices/self/link", token=dash)
+    expect("the dashboard is Jerry's now", code, 200, body,
+           ("linked", lambda b: (b.get("linked_to") or {}).get("id") == jerry),
+           ("offers nobody else", lambda b: b.get("members") == []))
+    code, body = call("POST", "/api/v1/device-links/%s/approve" % request_id, token=jerry_phone)
+    expect("an answered request cannot be answered again", code, 404, body)
+    code, body = call("POST", "/api/v1/devices/self/link", {"profile_id": liz}, token=dash)
+    expect("a linked dashboard cannot ask to become someone else's", code, 409, body,
+           ("says why", lambda b: b.get("error") == "already_linked"))
+    code, body = call("POST", "/api/v1/devices/self/link", {"profile_id": liz}, token=jerry_phone)
+    expect("a phone is not linked this way", code, 409, body,
+           ("says why", lambda b: b.get("error") == "not_a_dashboard"))
 
 
 # ── P2: schema and provenance ────────────────────────────────────────────────
@@ -2482,6 +2531,7 @@ def main():
     else:
         section_schema()
         jerry, liz = section_identity()
+        section_dashboard_linking(jerry, liz)
         section_deletion(jerry, liz)
         section_legacy_rows(jerry)
         section_secret_store()

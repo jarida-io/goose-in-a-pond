@@ -5,6 +5,7 @@ pub mod mock_captures;
 pub mod mock_cards;
 pub mod mock_device_control;
 pub mod mock_device_controller;
+pub mod mock_device_link;
 pub mod mock_device_registry;
 pub mod mock_dont_list;
 pub mod mock_engine_jobs;

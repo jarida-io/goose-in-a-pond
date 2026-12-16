@@ -707,6 +707,19 @@ pub fn api_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/pairing/requests/{id}/decline",
             post(crate::pairing_lock::decline),
         )
+        .route(
+            "/devices/self/link",
+            get(crate::device_link::link_status).post(crate::device_link::request_link),
+        )
+        .route("/device-links", get(crate::device_link::requests))
+        .route(
+            "/device-links/{id}/approve",
+            post(crate::device_link::approve),
+        )
+        .route(
+            "/device-links/{id}/decline",
+            post(crate::device_link::decline),
+        )
         .route("/admin/status", get(crate::pond_admin::status))
         .route("/admin/unlock", post(crate::pond_admin::unlock))
         .route("/admin/lock", post(crate::pond_admin::lock))

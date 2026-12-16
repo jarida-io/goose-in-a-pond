@@ -603,6 +603,7 @@ export function Chat() {
         onOpen={openConversation}
         onNewChat={newConversation}
         onDelete={deleteSession}
+        onLinked={refreshSessions}
       />
     ) : (
     <div

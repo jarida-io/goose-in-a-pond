@@ -3,6 +3,7 @@ pub mod capture;
 pub mod card;
 pub mod config_change;
 pub mod device;
+pub mod device_link;
 pub mod dont_list;
 pub mod draft;
 pub mod engine_job;
