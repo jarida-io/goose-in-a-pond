@@ -10,8 +10,8 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, SecondsFormat, Utc};
 use pond_adapters_vision::{
-    annotate_jpeg, FrameAnnotation, KnownPerson, LiveCameraRegistry, SupervisorStatus,
-    VisionBusConfig, VisionState, LIVE_FRAME_WINDOW,
+    annotate_jpeg, ear_status, redact_source, FrameAnnotation, KnownPerson, LiveCameraRegistry,
+    SupervisorStatus, VisionBusConfig, VisionState, LIVE_FRAME_WINDOW,
 };
 use pond_core::models::domain::acceleration::{self, onnx_device, OnnxDevice};
 use pond_core::shared::ports::event_bus::BusEvent;
@@ -467,6 +467,7 @@ pub(crate) struct VisionConfigUpdateRequest {
     enabled_event_types: Option<Vec<String>>,
     vision_listen_for_deliveries: Option<bool>,
     vision_audio_url: Option<String>,
+    vision_extra_cameras: Option<Vec<vision_policy::CameraSource>>,
 }
 
 impl VisionConfigUpdateRequest {
@@ -520,6 +521,10 @@ impl VisionConfigUpdateRequest {
             s.vision_audio_url = v.trim().to_string();
             mark("vision_audio_url");
         }
+        if let Some(v) = self.vision_extra_cameras {
+            s.vision_extra_cameras = v;
+            mark("vision_extra_cameras");
+        }
         vision_policy::normalize_settings(s);
         touched
     }
@@ -547,6 +552,19 @@ fn vision_config_json(settings: &Settings) -> Value {
         "vision_listen_for_deliveries": settings.vision_listen_for_deliveries,
         // Whether one is set, never the address: an RTSP URL carries the camera's password.
         "vision_audio_url_set": !settings.vision_audio_url.trim().is_empty(),
+        // Addresses with any password taken out; an audio address only as whether one is set.
+        "vision_extra_cameras": settings
+            .vision_extra_cameras
+            .iter()
+            .map(|c| json!({
+                "id": c.id,
+                "url": redact_source(&c.url),
+                "audio_url_set": !c.audio_url.trim().is_empty(),
+                "listen_for_deliveries": c.listen_for_deliveries,
+                "live": registry().is_live(&c.id),
+            }))
+            .collect::<Vec<_>>(),
+        "ears": ear_status(),
         "min_event_interval_secs": bus.min_event_interval_secs,
         "classifier_confidence_threshold": bus.classifier_confidence_threshold,
         "face_detection_enabled": bus.face_detection_enabled,

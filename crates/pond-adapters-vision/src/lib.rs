@@ -26,7 +26,7 @@ pub use annotate::{
 };
 pub use capture::{open_capture, OpenFuture, OpenedSource, FIRST_FRAME_TIMEOUT};
 pub use discovery::{default_camera_source, detect_v4l2_cameras, DiscoveredCamera};
-pub use doorstep_ear::{DetectorFactory, DoorstepEar, EarParts};
+pub use doorstep_ear::{ear_status, DetectorFactory, DoorstepEar, EarParts, EarStatus};
 pub use ffmpeg_source::{CaptureConfig, FfmpegFrameSource};
 pub use live_feed::{
     CapturePath, LiveCameraRegistry, SourceKind, SupervisorStatus, VisionBusConfig, VisionState,

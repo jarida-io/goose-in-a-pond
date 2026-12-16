@@ -212,6 +212,11 @@ fn build_settings(store: &HashMap<String, String>) -> Settings {
     if let Some(v) = store.get("vision_audio_url") {
         s.vision_audio_url = v.clone();
     }
+    if let Some(v) = store.get("vision_extra_cameras") {
+        if let Ok(list) = serde_json::from_str(v) {
+            s.vision_extra_cameras = list;
+        }
+    }
     if let Some(v) = store.get("vision_event_types") {
         if let Ok(list) = serde_json::from_str(v) {
             s.vision_event_types = list;
@@ -360,6 +365,10 @@ impl SettingsRepository for MockSettingsRepository {
             settings.vision_listen_for_deliveries.to_string(),
         );
         store.insert("vision_audio_url".into(), settings.vision_audio_url.clone());
+        store.insert(
+            "vision_extra_cameras".into(),
+            serde_json::to_string(&settings.vision_extra_cameras).unwrap_or_else(|_| "[]".into()),
+        );
         store.insert(
             "vision_event_types".into(),
             serde_json::to_string(&settings.vision_event_types).unwrap_or_else(|_| "[]".into()),

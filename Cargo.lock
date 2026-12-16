@@ -11894,6 +11894,7 @@ dependencies = [
  "image 0.25.10",
  "pond-core",
  "pond-voice",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

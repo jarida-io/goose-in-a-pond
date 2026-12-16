@@ -413,6 +413,10 @@ pub struct Settings {
     #[serde(default)]
     pub vision_audio_url: String,
 
+    /// Cameras beside the main one, each with its own capture, events and doorstep ear.
+    #[serde(default)]
+    pub vision_extra_cameras: Vec<super::vision::CameraSource>,
+
     /// Kinds of camera event to record and announce; empty records every kind.
     #[serde(default = "Settings::default_vision_event_types")]
     pub vision_event_types: Vec<String>,
@@ -940,6 +944,7 @@ impl Default for Settings {
             vision_face_on_motion: Self::default_vision_face_on_motion(),
             vision_listen_for_deliveries: Self::default_vision_listen_for_deliveries(),
             vision_audio_url: String::new(),
+            vision_extra_cameras: Vec::new(),
             vision_event_types: Self::default_vision_event_types(),
             picture_support_download_enabled: Self::default_picture_support_download_enabled(),
             matter_ws_url: Self::default_matter_ws_url(),
@@ -2217,6 +2222,7 @@ mod tests {
             // first; until then only `PUT /api/v1/camera/settings` sets them.
             "vision_listen_for_deliveries",
             "vision_audio_url",
+            "vision_extra_cameras",
             // Its control comes with the phone's Voice agent page, beside the detector it reports.
             "voice_wake_detector",
             // Needs a `vision-onnx` build; its UI comes with the Models-tab vision section.

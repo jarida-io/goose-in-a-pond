@@ -94,6 +94,48 @@ pub fn normalize_settings(s: &mut Settings) {
     s.vision_event_cooldown_secs = clamp_event_cooldown_secs(s.vision_event_cooldown_secs);
     s.vision_classifier_confidence = clamp_classifier_confidence(s.vision_classifier_confidence);
     s.vision_event_types = normalize_event_types(&s.vision_event_types);
+    s.vision_extra_cameras = normalize_extra_cameras(&s.vision_extra_cameras, &camera_id(s));
+}
+
+/// A camera beside the main one (`vision_camera_url`): its own capture, events and ear, with the
+/// main camera's frame rate, motion sensitivity and event types.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CameraSource {
+    /// The `camera_id` its events carry, such as `"gate"`.
+    pub id: String,
+    /// What it captures from: an RTSP or HTTP address, or a device path such as `/dev/video2`.
+    pub url: String,
+    /// Where its audio comes from. Empty takes it from `url`, which only a network stream can
+    /// carry; a USB camera's microphone is named as `alsa:<device>` or `pulse:<source>`.
+    #[serde(default)]
+    pub audio_url: String,
+    /// Listen to its audio for a delivery announced at the door. Off unless turned on.
+    #[serde(default)]
+    pub listen_for_deliveries: bool,
+}
+
+/// The extra cameras with their fields trimmed, keeping the first of each `id` and dropping one
+/// with no `id` or `url` or the main camera's `id`, which two captures cannot share.
+pub fn normalize_extra_cameras(cameras: &[CameraSource], main_id: &str) -> Vec<CameraSource> {
+    let mut out: Vec<CameraSource> = Vec::with_capacity(cameras.len());
+    for c in cameras {
+        let id = c.id.trim();
+        let url = c.url.trim();
+        if id.is_empty()
+            || url.is_empty()
+            || id.eq_ignore_ascii_case(main_id)
+            || out.iter().any(|o| o.id.eq_ignore_ascii_case(id))
+        {
+            continue;
+        }
+        out.push(CameraSource {
+            id: id.to_string(),
+            url: url.to_string(),
+            audio_url: c.audio_url.trim().to_string(),
+            listen_for_deliveries: c.listen_for_deliveries,
+        });
+    }
+    out
 }
 
 /// What one camera event carries; a type filter keeps it when any carried signal is enabled.
@@ -399,6 +441,31 @@ mod tests {
         assert!(removed.passes(&chosen_before));
         assert!(!removed.passes(&["person".to_string()]));
         assert!(removed.passes(&["package_removed".to_string()]));
+    }
+
+    #[test]
+    fn extra_cameras_keep_one_capture_per_id_and_never_the_main_camera_s() {
+        let cam = |id: &str, url: &str| CameraSource {
+            id: id.into(),
+            url: url.into(),
+            audio_url: " alsa:hw:CARD=C920 ".into(),
+            listen_for_deliveries: true,
+        };
+        let kept = normalize_extra_cameras(
+            &[
+                cam(" gate ", " /dev/video2 "),
+                cam("GATE", "rtsp://other"),
+                cam("camera-1", "rtsp://main-again"),
+                cam("", "rtsp://nameless"),
+                cam("porch", " "),
+                cam("garden", "rtsp://garden"),
+            ],
+            "camera-1",
+        );
+        let ids: Vec<&str> = kept.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["gate", "garden"]);
+        assert_eq!(kept[0].url, "/dev/video2");
+        assert_eq!(kept[0].audio_url, "alsa:hw:CARD=C920");
     }
 
     #[test]

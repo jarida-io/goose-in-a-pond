@@ -1446,10 +1446,25 @@ a change to these rules on recorded doorstep clips, run `cargo run --release -p
 pond-adapters-vision-onnx --example vision_eval -- --manifest <clips.json> --model
 <yolox_nano.onnx>`; the example's header documents the manifest.
 
-**A delivery heard at the door** (`doorstep_ear.rs`). With `vision_listen_for_deliveries` on (off by
-default; set it and `vision_audio_url` through `PUT /api/v1/vision/config`), the pond reads the
-camera's audio, from `vision_audio_url` or else `vision_camera_url`, as 16 kHz mono through ffmpeg
-and keeps it in memory only. Silero marks speech, and only within 90 s of a `person` event on the
+**More than one camera.** `vision_extra_cameras` lists cameras beside the main one
+(`vision_camera_url`, else a discovered camera), each `{"id", "url", "audio_url",
+"listen_for_deliveries"}`. Each runs its own capture, raises events under its own `id` as
+`camera_id`, and shares the main camera's frame rate, motion sensitivity and event types. An
+entry with no `id` or `url`, a repeated `id` or the main camera's `id` is dropped. Consent and
+`vision_enabled` govern every camera; one removed from the list stops within a settings poll. The
+vision status (`GET /api/v1/vision/status`) still describes the main camera only; each extra
+camera's `live` is in `GET /api/v1/vision/config`, whose `url` has any password removed. Set the
+list with `PUT /api/v1/vision/config` `{"vision_extra_cameras": [...]}`, which replaces it whole.
+
+**A delivery heard at the door** (`doorstep_ear.rs`). Each camera has its own ear: the main
+camera's while `vision_listen_for_deliveries` is on, an extra camera's while its
+`listen_for_deliveries` is (all off by default; set them through `PUT /api/v1/vision/config`). An ear
+reads its own audio address (`vision_audio_url`, or an extra camera's `audio_url`), else its
+camera's, as 16 kHz mono through ffmpeg and keeps it in memory only. A camera read from a device
+path (`/dev/video2`) carries no audio, so a USB camera's microphone is named as `alsa:<device>`
+(for example `alsa:hw:CARD=C920,DEV=0`) or `pulse:<source>`. `GET /api/v1/vision/config` lists
+every running ear under `ears` with its loudness over the last second (`level_dbfs`), whether a
+person was seen recently enough to listen (`listening`) and `last_speech_at`, never what was said. Silero marks speech, and only within 90 s of a `person` event on that
 camera is a spoken segment (at most 8 s) cut and written down by serve's Whisper, in the slot the
 room uses. A transcript with no delivery word (English and Swahili words and courier names in
 `delivery_speech.rs :: DELIVERY_PHRASES`) is dropped without asking anything. One with a word is
