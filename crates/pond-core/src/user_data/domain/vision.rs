@@ -14,6 +14,7 @@ pub const EVENT_TYPES: &[&str] = &[
     "pet",
     "vehicle",
     "package",
+    "package_removed",
     "face_detected",
     "face_recognized",
     "face_unknown",
@@ -104,17 +105,30 @@ pub struct EventSignals<'a> {
 }
 
 impl EventSignals<'_> {
-    /// `enabled` empty keeps everything.
+    /// `enabled` empty keeps everything. `package_removed` also passes where `package` is on, so a
+    /// household that chose its types before removals were reported still hears of them.
     pub fn passes(&self, enabled: &[String]) -> bool {
         if enabled.is_empty() {
             return true;
         }
         let on = |signal: &str| enabled.iter().any(|e| e.eq_ignore_ascii_case(signal));
         on(self.event_type)
+            || (self.event_type.eq_ignore_ascii_case("package_removed") && on("package"))
             || (self.face_detected && on("face_detected"))
             || (self.face_recognized && on("face_recognized"))
             || (self.face_unknown && on("face_unknown"))
     }
+}
+
+/// What the picture model made of a parcel candidate, with its own short reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParcelVerdict {
+    /// Something has been left there: announce it.
+    Parcel(String),
+    /// Nothing left there, such as a moved chair or a shadow: say nothing.
+    NotAParcel(String),
+    /// The model could not look, or its answer could not be read: announce it unconfirmed.
+    Unchecked(String),
 }
 
 /// One captured camera frame, packed RGB24 (`len == width * height * 3`).
@@ -356,6 +370,20 @@ mod tests {
         ];
         assert_eq!(normalize_event_types(&raw), vec!["person", "pet"]);
         assert!(normalize_event_types(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_removed_parcel_passes_wherever_parcels_do() {
+        let removed = EventSignals {
+            event_type: "package_removed",
+            face_detected: false,
+            face_recognized: false,
+            face_unknown: false,
+        };
+        let chosen_before = vec!["person".to_string(), "package".to_string()];
+        assert!(removed.passes(&chosen_before));
+        assert!(!removed.passes(&["person".to_string()]));
+        assert!(removed.passes(&["package_removed".to_string()]));
     }
 
     #[test]

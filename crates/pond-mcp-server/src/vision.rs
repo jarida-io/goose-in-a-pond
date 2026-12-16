@@ -97,7 +97,7 @@ pub struct ConfigureVisionBusParams {
     pub face_detection_enabled: Option<bool>,
     /// Run face detection on motion events even before a person classifier runs.
     pub face_on_motion: Option<bool>,
-    /// Event types to record (e.g. ["motion", "person", "pet", "vehicle", "package", "face_detected", "face_recognized", "face_unknown"]); an empty list records every type.
+    /// Event types to record (e.g. ["motion", "person", "pet", "vehicle", "package", "package_removed", "face_detected", "face_recognized", "face_unknown"]); an empty list records every type.
     pub enabled_event_types: Option<Vec<String>>,
     /// Capture frame rate in FPS (1 to 30).
     pub vision_fps: Option<u32>,
@@ -115,7 +115,7 @@ pub struct CreateVisionAutomationParams {
     pub name: Option<String>,
     /// Camera ID to listen to (default: the household's camera, or "any" for all cameras).
     pub camera_id: Option<String>,
-    /// Vision or face signal to match: "motion", "person", "pet", "vehicle", "package", "face_detected", "face_recognized", "face_unknown", or "face:<profile_id>".
+    /// Vision or face signal to match: "motion", "person", "pet", "vehicle", "package", "package_removed", "face_detected", "face_recognized", "face_unknown", or "face:<profile_id>".
     pub signal: Option<String>,
     /// Optional minimum confidence (0.0 to 1.0).
     pub min_confidence: Option<f64>,

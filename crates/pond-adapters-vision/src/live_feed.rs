@@ -54,6 +54,7 @@ impl VisionBusConfig {
             "pet",
             "vehicle",
             "package",
+            "package_removed",
             "face_detected",
             "face_recognized",
             "face_unknown",

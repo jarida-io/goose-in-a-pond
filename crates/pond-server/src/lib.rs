@@ -14,6 +14,7 @@ pub mod intention_runner;
 pub mod listeners;
 pub mod llm_memory_consolidator;
 pub mod notice_follow_up;
+pub mod parcel_judge;
 pub mod phone_retirement;
 pub mod ride_booking;
 pub mod schedule_executors;

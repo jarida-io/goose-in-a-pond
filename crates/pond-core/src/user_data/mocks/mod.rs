@@ -19,6 +19,7 @@ pub mod mock_ledger;
 pub mod mock_matter_runtime;
 pub mod mock_member_agents;
 pub mod mock_memory;
+pub mod mock_parcel_judge;
 pub mod mock_profile;
 pub mod mock_profile_interview;
 pub mod mock_prompt_extra;

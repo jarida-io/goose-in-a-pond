@@ -3,6 +3,7 @@
 
 pub mod annotate;
 mod capture;
+mod close_up;
 mod discovery;
 mod ffmpeg_source;
 mod gst;
@@ -10,8 +11,10 @@ mod jpeg_decode;
 mod jpeg_stream;
 mod live_feed;
 mod motion;
+mod parcel;
 mod pipeline;
 mod process;
+mod scene;
 mod snapshot;
 mod supervisor;
 mod tracker;
