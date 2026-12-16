@@ -1,5 +1,6 @@
-//! A digest as it is heard: the whole of it for the phone's Listen, and its opening and headings
-//! on the house speaker. Markdown and citations are for the eye only.
+//! A digest as it is heard: the whole of it for the phone's Listen and when a member asks the house
+//! speaker for it, and only its opening and headings when the house speaks it unasked. Markdown and
+//! citations are for the eye only.
 
 use anyhow::Result;
 
@@ -72,10 +73,7 @@ pub async fn listen_wav(voice: &dyn VoiceOutput, digest: &Digest) -> Result<Opti
 /// What the house speaker says at the digest time: the member's name, the intro and the
 /// headings.
 pub fn speaker_text(digest: &Digest, name: Option<&str>) -> String {
-    let mut text = match name.map(str::trim).filter(|n| !n.is_empty()) {
-        Some(name) => format!("{name}, your news is ready. "),
-        None => "Your news is ready. ".to_string(),
-    };
+    let mut text = greeting(name);
     text.push_str(&sentence(&plain(&digest.intro)));
     let headings: Vec<String> = digest
         .sections
@@ -88,6 +86,21 @@ pub fn speaker_text(digest: &Digest, name: Option<&str>) -> String {
         text.push_str(&headings.join(" "));
     }
     text.trim().to_string()
+}
+
+/// The whole digest on the house speaker, for a member who asked for it: the greeting, then every
+/// part the phone's Listen plays. [`speaker_text`] is the short form the house says unasked.
+pub fn speaker_reading(digest: &Digest, name: Option<&str>) -> String {
+    let mut text = greeting(name);
+    text.push_str(&listen_parts(digest).join("\n\n"));
+    text.trim().to_string()
+}
+
+fn greeting(name: Option<&str>) -> String {
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(name) => format!("{name}, your news is ready. "),
+        None => "Your news is ready. ".to_string(),
+    }
 }
 
 fn sentence(text: &str) -> String {
@@ -238,6 +251,16 @@ mod tests {
             "Jerry, your news is ready. Two things today. Both are local. In it: Sifuna takes \
              Linda Mwananchi to Kamukunji."
         );
+    }
+
+    #[test]
+    fn asked_for_on_the_speaker_the_whole_digest_is_read() {
+        let reading = speaker_reading(&digest(), Some("Jerry"));
+        assert!(reading.starts_with("Jerry, your news is ready. Two things today."));
+        for part in listen_parts(&digest()) {
+            assert!(reading.contains(&part), "missing: {part}");
+        }
+        assert!(reading.ends_with("Next stop is Kisumu."), "{reading}");
     }
 
     #[test]
