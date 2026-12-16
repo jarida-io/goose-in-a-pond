@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DashboardLink, DashboardLinkRequested } from "../api/types";
+import "../styles/dashboard-link.css";
 
 /** What the notice needs from the API, so a test can stand in for it. */
 export interface DashboardLinkApi {
@@ -80,30 +81,30 @@ export function DashboardLinkNotice({ api, onLinked, pollMs = 5000 }: Props) {
   const waiting = asked ?? (link.pending ? { name: link.pending.name ?? "that member", delivered: true } : null);
 
   return (
-    <section className="chist__link" aria-live="polite">
+    <section className="dlink" aria-live="polite">
       {waiting ? (
-        <p className="chist__linkText">
+        <p className="dlink__text">
           {waiting.delivered
             ? `Asked ${waiting.name}. Approve it on ${waiting.name}'s phone, in Devices.`
             : `${waiting.name}'s phone could not be told. Open Devices on it to approve.`}
         </p>
       ) : (
         <>
-          <p className="chist__linkText">
+          <p className="dlink__text">
             {lapsed
               ? "That was not approved in time. Ask again:"
               : "This dashboard isn't linked to anyone, so it shows only shared conversations. Link it to:"}
           </p>
-          <div className="chist__filters" role="group" aria-label="Link this dashboard to">
+          <div className="dlink__members" role="group" aria-label="Link this dashboard to">
             {link.members.map((m) => (
-              <button key={m.id} type="button" className="chist__filter" onClick={() => void ask(m.id, m.name)}>
+              <button key={m.id} type="button" className="dlink__member" onClick={() => void ask(m.id, m.name)}>
                 {m.name}
               </button>
             ))}
           </div>
         </>
       )}
-      {failure && <p className="chist__linkText" role="alert">{failure}</p>}
+      {failure && <p className="dlink__text" role="alert">{failure}</p>}
     </section>
   );
 }

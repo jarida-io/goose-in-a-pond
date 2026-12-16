@@ -15,6 +15,7 @@ import { refreshHomeData } from "../hub/state/hubDataStore";
 import { openStateLabel } from "./clientPresence";
 import { powerStateOf } from "./devicePower";
 import { timeSince } from "./timeSince";
+import { DashboardLinkNotice } from "./DashboardLinkNotice";
 
 /** The server's own message, without the `ApiError:` prefix `String(e)` adds. */
 function errorText(e: unknown): string {
@@ -488,6 +489,8 @@ export function Devices() {
           </Button>
         </div>
       </div>
+
+      <DashboardLinkNotice api={api} onLinked={load} />
 
       {/* ── Matter ────────────────────────────────────────────
           Status only. Matter runs by default and installs its own controller,
