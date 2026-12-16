@@ -91,6 +91,8 @@ struct Pending {
 
 #[derive(Debug, Default)]
 pub struct SceneWatch {
+    /// The camera it watches, carried on every line it logs.
+    camera: String,
     reference: Option<Vec<u8>>,
     last: Option<Vec<u8>>,
     still_since: Option<Instant>,
@@ -102,6 +104,14 @@ pub struct SceneWatch {
 }
 
 impl SceneWatch {
+    /// A watch for `camera`, with no reference yet.
+    pub fn new(camera: &str) -> Self {
+        Self {
+            camera: camera.to_string(),
+            ..Self::default()
+        }
+    }
+
     /// Fold one frame's luma grid in, `w` cells across, with whether anyone is in view.
     pub fn observe(
         &mut self,
@@ -131,6 +141,7 @@ impl SceneWatch {
         let Some(mut reference) = self.reference.clone().filter(|r| r.len() == grid.len()) else {
             if still >= SETTLE {
                 tracing::info!(
+                    camera = %self.camera,
                     kind = "scene_reference",
                     "the empty scene was taken as the reference"
                 );
@@ -166,6 +177,7 @@ impl SceneWatch {
                     reference[cell] = was;
                 }
                 tracing::info!(
+                    camera = %self.camera,
                     kind = "scene_checked",
                     outcome = "gone_before_confirmed",
                     x = bbox.x,
@@ -189,7 +201,8 @@ impl SceneWatch {
                 .collect();
             let share = changed.iter().filter(|c| **c).count() as f64 / grid.len() as f64;
             if share > WHOLESALE {
-                tracing::info!(kind = "scene_checked", outcome = "wholesale", share, "the whole scene changed after a visit: light or the camera; the reference moves on");
+                tracing::info!(camera = %self.camera,
+                    kind = "scene_checked", outcome = "wholesale", share, "the whole scene changed after a visit: light or the camera; the reference moves on");
             } else {
                 let mut candidates = 0;
                 let mut looked = 0;
@@ -217,7 +230,8 @@ impl SceneWatch {
                         "candidate"
                     };
                     tracing::info!(
-                        kind = "scene_checked",
+                        camera = %self.camera,
+                    kind = "scene_checked",
                         outcome,
                         share,
                         area,
@@ -241,7 +255,8 @@ impl SceneWatch {
                 }
                 if looked == 0 {
                     tracing::info!(
-                        kind = "scene_checked",
+                        camera = %self.camera,
+                    kind = "scene_checked",
                         outcome = "unchanged",
                         share,
                         "the scene after a visit is as it was"
@@ -250,7 +265,8 @@ impl SceneWatch {
             }
             self.reference = Some(grid.to_vec());
         } else if still >= REFRESH_AFTER {
-            tracing::debug!(kind = "scene_reference", "the empty scene was refreshed");
+            tracing::debug!(camera = %self.camera,
+                    kind = "scene_reference", "the empty scene was refreshed");
             self.reference = Some(grid.to_vec());
             self.still_since = Some(now);
         } else {

@@ -617,7 +617,7 @@ pub async fn run_vision_pipeline(
     let mut last_luma_decode: Option<Instant> = None;
     let locator = classifier.clone().filter(|c| c.locates());
     let mut people = PeopleWatch::default();
-    let mut scene = SceneWatch::default();
+    let mut scene = SceneWatch::new(&cfg.camera_id);
     let mut announced: Vec<Announced> = Vec::new();
     tracing::info!(
         camera = %cfg.camera_id,
