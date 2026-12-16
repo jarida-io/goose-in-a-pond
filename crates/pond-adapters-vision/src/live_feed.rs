@@ -55,6 +55,7 @@ impl VisionBusConfig {
             "vehicle",
             "package",
             "package_removed",
+            "delivery_speech",
             "face_detected",
             "face_recognized",
             "face_unknown",

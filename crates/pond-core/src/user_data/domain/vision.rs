@@ -15,6 +15,7 @@ pub const EVENT_TYPES: &[&str] = &[
     "vehicle",
     "package",
     "package_removed",
+    "delivery_speech",
     "face_detected",
     "face_recognized",
     "face_unknown",
@@ -105,15 +106,18 @@ pub struct EventSignals<'a> {
 }
 
 impl EventSignals<'_> {
-    /// `enabled` empty keeps everything. `package_removed` also passes where `package` is on, so a
-    /// household that chose its types before removals were reported still hears of them.
+    /// `enabled` empty keeps everything. `package_removed` and `delivery_speech` also pass where
+    /// `package` is on, so a household that chose its types before they existed still hears of
+    /// them.
     pub fn passes(&self, enabled: &[String]) -> bool {
         if enabled.is_empty() {
             return true;
         }
         let on = |signal: &str| enabled.iter().any(|e| e.eq_ignore_ascii_case(signal));
         on(self.event_type)
-            || (self.event_type.eq_ignore_ascii_case("package_removed") && on("package"))
+            || ((self.event_type.eq_ignore_ascii_case("package_removed")
+                || self.event_type.eq_ignore_ascii_case("delivery_speech"))
+                && on("package"))
             || (self.face_detected && on("face_detected"))
             || (self.face_recognized && on("face_recognized"))
             || (self.face_unknown && on("face_unknown"))
@@ -128,6 +132,17 @@ pub enum ParcelVerdict {
     /// Nothing left there, such as a moved chair or a shadow: say nothing.
     NotAParcel(String),
     /// The model could not look, or its answer could not be read: announce it unconfirmed.
+    Unchecked(String),
+}
+
+/// What the chat model made of delivery words heard at the door, with its own short reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeliveryVerdict {
+    /// Someone at the door is delivering something: announce it.
+    Delivery(String),
+    /// The words were about something else, such as a phone call: say nothing.
+    NotADelivery(String),
+    /// The model could not answer, or its answer could not be read: announce it unconfirmed.
     Unchecked(String),
 }
 
@@ -384,6 +399,19 @@ mod tests {
         assert!(removed.passes(&chosen_before));
         assert!(!removed.passes(&["person".to_string()]));
         assert!(removed.passes(&["package_removed".to_string()]));
+    }
+
+    #[test]
+    fn a_heard_delivery_passes_wherever_parcels_do() {
+        let heard = EventSignals {
+            event_type: "delivery_speech",
+            face_detected: false,
+            face_recognized: false,
+            face_unknown: false,
+        };
+        assert!(heard.passes(&["package".to_string()]));
+        assert!(heard.passes(&["delivery_speech".to_string()]));
+        assert!(!heard.passes(&["person".to_string()]));
     }
 
     #[test]

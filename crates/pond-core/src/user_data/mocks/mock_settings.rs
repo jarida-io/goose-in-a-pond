@@ -204,6 +204,14 @@ fn build_settings(store: &HashMap<String, String>) -> Settings {
             s.vision_face_on_motion = b;
         }
     }
+    if let Some(v) = store.get("vision_listen_for_deliveries") {
+        if let Ok(b) = v.parse() {
+            s.vision_listen_for_deliveries = b;
+        }
+    }
+    if let Some(v) = store.get("vision_audio_url") {
+        s.vision_audio_url = v.clone();
+    }
     if let Some(v) = store.get("vision_event_types") {
         if let Ok(list) = serde_json::from_str(v) {
             s.vision_event_types = list;
@@ -347,6 +355,11 @@ impl SettingsRepository for MockSettingsRepository {
             "vision_face_on_motion".into(),
             settings.vision_face_on_motion.to_string(),
         );
+        store.insert(
+            "vision_listen_for_deliveries".into(),
+            settings.vision_listen_for_deliveries.to_string(),
+        );
+        store.insert("vision_audio_url".into(), settings.vision_audio_url.clone());
         store.insert(
             "vision_event_types".into(),
             serde_json::to_string(&settings.vision_event_types).unwrap_or_else(|_| "[]".into()),

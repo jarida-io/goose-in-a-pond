@@ -465,6 +465,8 @@ pub(crate) struct VisionConfigUpdateRequest {
     face_on_motion: Option<bool>,
     #[serde(alias = "vision_event_types")]
     enabled_event_types: Option<Vec<String>>,
+    vision_listen_for_deliveries: Option<bool>,
+    vision_audio_url: Option<String>,
 }
 
 impl VisionConfigUpdateRequest {
@@ -510,6 +512,14 @@ impl VisionConfigUpdateRequest {
             s.vision_event_types = v;
             mark("vision_event_types");
         }
+        if let Some(v) = self.vision_listen_for_deliveries {
+            s.vision_listen_for_deliveries = v;
+            mark("vision_listen_for_deliveries");
+        }
+        if let Some(v) = self.vision_audio_url {
+            s.vision_audio_url = v.trim().to_string();
+            mark("vision_audio_url");
+        }
         vision_policy::normalize_settings(s);
         touched
     }
@@ -534,6 +544,9 @@ fn vision_config_json(settings: &Settings) -> Value {
         "vision_face_recognition_enabled": bus.face_detection_enabled,
         "vision_face_on_motion": bus.face_on_motion,
         "vision_event_types": bus.enabled_event_types,
+        "vision_listen_for_deliveries": settings.vision_listen_for_deliveries,
+        // Whether one is set, never the address: an RTSP URL carries the camera's password.
+        "vision_audio_url_set": !settings.vision_audio_url.trim().is_empty(),
         "min_event_interval_secs": bus.min_event_interval_secs,
         "classifier_confidence_threshold": bus.classifier_confidence_threshold,
         "face_detection_enabled": bus.face_detection_enabled,

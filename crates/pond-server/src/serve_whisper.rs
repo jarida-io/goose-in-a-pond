@@ -13,6 +13,8 @@ use async_trait::async_trait;
 use pond_adapters_whisper::{wake_model, WhisperRsInput};
 use pond_audio::MicHandle;
 use pond_core::models::ports::voice_input::ModelHears;
+use pond_core::user_data::ports::vision::SpeechTranscriber;
+use pond_voice::dsp::encode_wav_mono_16k;
 
 use crate::speech_model::SpeechEngine;
 use crate::voice_models::WhisperModel;
@@ -314,4 +316,18 @@ fn available_mb() -> Option<u64> {
         .find_map(|l| l.strip_prefix("MemAvailable:"))
         .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
         .map(|kb| kb / 1024)
+}
+
+/// serve's Whisper as the doorstep ear's [`SpeechTranscriber`]: the same slots the room and
+/// `/transcribe` use, so the doorstep never loads a second model, and the full model only when
+/// there is room for it.
+pub struct DoorstepTranscriber(pub Arc<ServeWhisper>);
+
+#[async_trait]
+impl SpeechTranscriber for DoorstepTranscriber {
+    async fn transcribe(&self, samples: &[f32]) -> Result<String> {
+        let whisper = self.0.clone();
+        let wav = encode_wav_mono_16k(samples);
+        tokio::task::spawn_blocking(move || whisper.transcribe_wav(&wav)).await?
+    }
 }

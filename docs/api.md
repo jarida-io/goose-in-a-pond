@@ -1446,6 +1446,21 @@ a change to these rules on recorded doorstep clips, run `cargo run --release -p
 pond-adapters-vision-onnx --example vision_eval -- --manifest <clips.json> --model
 <yolox_nano.onnx>`; the example's header documents the manifest.
 
+**A delivery heard at the door** (`doorstep_ear.rs`). With `vision_listen_for_deliveries` on (off by
+default; set it and `vision_audio_url` through `PUT /api/v1/vision/config`), the pond reads the
+camera's audio, from `vision_audio_url` or else `vision_camera_url`, as 16 kHz mono through ffmpeg
+and keeps it in memory only. Silero marks speech, and only within 90 s of a `person` event on the
+camera is a spoken segment (at most 8 s) cut and written down by serve's Whisper, in the slot the
+room uses. A transcript with no delivery word (English and Swahili words and courier names in
+`delivery_speech.rs :: DELIVERY_PHRASES`) is dropped without asking anything. One with a word is
+put to the chat model with a fixed yes-or-no question (`DeliverySpeechJudge`, Task lane); a no
+drops it, and a yes or an answer it could not give raises one `delivery_speech` event per visit.
+Its metadata carries `source: "doorstep_audio"`, `phrase`, `transcript`, `confirmed` and
+`judge_reason`; the transcript never goes to the log. An event-type filter keeps it wherever
+`package` is enabled. `GET /api/v1/vision/config` reports `vision_listen_for_deliveries` and
+`vision_audio_url_set`, never the audio address. Whisper's English model does not write Swahili
+down, so Swahili words are matched only as far as the transcript carries them.
+
 With `cameras_enabled` off, the snapshot, stream, event-snapshot and SSE routes and
 `POST /faces/register-from-camera` answer `403 {"error", "reason": "cameras_disabled"}`, read from
 the stored setting on every request. The `?token=` form of the session token works on the three

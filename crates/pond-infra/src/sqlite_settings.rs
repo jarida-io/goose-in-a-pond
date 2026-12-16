@@ -225,6 +225,15 @@ impl SettingsRepository for SqliteSettingsRepository {
             }
         );
         upsert!(
+            "vision_listen_for_deliveries",
+            if settings.vision_listen_for_deliveries {
+                "true"
+            } else {
+                "false"
+            }
+        );
+        upsert!("vision_audio_url", &settings.vision_audio_url);
+        upsert!(
             "vision_event_types",
             serde_json::to_string(&settings.vision_event_types)
                 .unwrap_or_else(|_| "[]".to_string())
@@ -1079,6 +1088,8 @@ fn apply_key(s: &mut Settings, key: &str, value: &str) {
         }
         "vision_face_recognition_enabled" => s.vision_face_recognition_enabled = value == "true",
         "vision_face_on_motion" => s.vision_face_on_motion = value == "true",
+        "vision_listen_for_deliveries" => s.vision_listen_for_deliveries = value == "true",
+        "vision_audio_url" => s.vision_audio_url = value.to_string(),
         "vision_event_types" => {
             if let Ok(v) = serde_json::from_str::<Vec<String>>(value) {
                 s.vision_event_types = v;

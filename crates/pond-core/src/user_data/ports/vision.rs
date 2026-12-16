@@ -4,7 +4,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 
 use crate::user_data::domain::vision::{
-    CapturedFrame, DetectedObject, Detection, FractionBox, Frame, ParcelVerdict,
+    CapturedFrame, DeliveryVerdict, DetectedObject, Detection, FractionBox, Frame, ParcelVerdict,
 };
 
 /// A stream of captured camera frames; `Send` only, as one pipeline task owns and polls it.
@@ -41,4 +41,18 @@ pub trait VisionClassifier: Send + Sync {
 #[async_trait]
 pub trait ParcelJudge: Send + Sync {
     async fn judge(&self, jpeg: &[u8], region: FractionBox) -> ParcelVerdict;
+}
+
+/// Writes down one stretch of doorstep speech: 16 kHz mono samples in, text out. Runs
+/// on-device; it shares the pond's speech model with the room and yields to it.
+#[async_trait]
+pub trait SpeechTranscriber: Send + Sync {
+    async fn transcribe(&self, samples: &[f32]) -> Result<String>;
+}
+
+/// Asks once whether speech heard at the door was a delivery, before the household is told.
+/// Runs on-device; a model that cannot answer gives [`DeliveryVerdict::Unchecked`].
+#[async_trait]
+pub trait DeliverySpeechJudge: Send + Sync {
+    async fn judge(&self, transcript: &str) -> DeliveryVerdict;
 }

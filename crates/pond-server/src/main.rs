@@ -4547,6 +4547,38 @@ async fn run_server(
             data_dir.join("snapshots"),
         ));
         tokio::spawn(supervisor.run());
+
+        // The doorstep ear: off until `vision_listen_for_deliveries` is turned on, and only with
+        // serve's Whisper to write speech down. Silero is not fetched for it: the voice setup
+        // fetches it, and without it the ear waits and says so.
+        if let Some(whisper) = serve_whisper.clone() {
+            let silero = model_download::silero_model_path(&data_dir);
+            let detector: pond_adapters_vision::DetectorFactory = Arc::new(move || {
+                match pond_adapters_silero::SileroDetector::new(&silero) {
+                    Ok(d) => Some(Box::new(d) as Box<dyn pond_voice::dsp::SpeechDetector + Send>),
+                    Err(e) => {
+                        tracing::warn!(error = %format!("{e:#}"), "the doorstep ear has no speech detector");
+                        None
+                    }
+                }
+            });
+            let ear = pond_adapters_vision::DoorstepEar::new(
+                settings_repo.clone(),
+                pond_adapters_vision::EarParts {
+                    storage: camera_storage.clone(),
+                    bus: event_bus.clone(),
+                    registry: pond_adapters_vision::LiveCameraRegistry::global().clone(),
+                    transcriber: Arc::new(serve_whisper::DoorstepTranscriber(whisper)),
+                    judge: Arc::new(pond_server::delivery_judge::ModelDeliveryJudge::new(
+                        Arc::new(pond_server::engine_runner::ProviderModel::new(
+                            llm_provider.clone(),
+                        )),
+                    )),
+                },
+                detector,
+            );
+            tokio::spawn(ear.run());
+        }
     }
 
     // The printed card's code and its claim latch live beside the TLS identity, not in the

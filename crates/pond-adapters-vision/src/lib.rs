@@ -5,6 +5,7 @@ pub mod annotate;
 mod capture;
 mod close_up;
 mod discovery;
+mod doorstep_ear;
 mod ffmpeg_source;
 mod gst;
 mod jpeg_decode;
@@ -25,6 +26,7 @@ pub use annotate::{
 };
 pub use capture::{open_capture, OpenFuture, OpenedSource, FIRST_FRAME_TIMEOUT};
 pub use discovery::{default_camera_source, detect_v4l2_cameras, DiscoveredCamera};
+pub use doorstep_ear::{DetectorFactory, DoorstepEar, EarParts};
 pub use ffmpeg_source::{CaptureConfig, FfmpegFrameSource};
 pub use live_feed::{
     CapturePath, LiveCameraRegistry, SourceKind, SupervisorStatus, VisionBusConfig, VisionState,
