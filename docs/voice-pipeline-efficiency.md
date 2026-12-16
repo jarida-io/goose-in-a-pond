@@ -34,7 +34,7 @@ loop itself, and the detector's knobs and live values, are in [Voice mode](devel
 
 Kokoro on the CPU takes a little longer to make speech than the speech lasts, so a briefing of
 eight units is two minutes of synthesis. On a Jetson with the GPU runtime installed
-(`giap.sh onnxruntime build`), long speech goes to the GPU instead.
+(`giap.sh onnxruntime install`, which `giap.sh install` runs), long speech goes to the GPU instead.
 
 - **What goes there.** A unit of `GPU_FROM_TOKENS` (100) phoneme tokens or more that is not the
   last of its speech starts the helper, and every later unit of that speech follows it, the last

@@ -108,9 +108,11 @@ the LLM budget`, gives the window the model got; see
 [inference_optimization.md](inference_optimization.md#the-context-window) for how it is derived.
 With a Gemma 4 E2B or E4B chat model, `MTP drafter loaded` confirms speculative decoding.
 
-The vision and face models need their own GPU runtime: `bash scripts/giap.sh onnxruntime build` on
-the board builds ONNX Runtime with TensorRT in the background (hours; `giap.sh onnxruntime status`
-follows it) and their engines. Then:
+Long speech uses the GPU ONNX Runtime: `bash scripts/giap.sh onnxruntime install` takes NVIDIA's
+package in a minute or two, and `giap.sh doctor` checks it and whether the running pond loaded it.
+Vision and face models stay on the CPU since #815, whichever runtime is installed; turning them back
+on needs `gpu: true` in their model specs and the server's `enable_gpu` call, and with
+`giap.sh onnxruntime build` (hours) their TensorRT engines. Then:
 
 ```bash
 grep -E "onnx: .* (moved to|stays on|loaded on)" ~/.local/share/goose-in-a-pond/logs/pond.log.$(date -u +%F) | tail

@@ -20,7 +20,8 @@
 #   bash scripts/giap.sh litert status       # the LiteRT-LM library (.litertlm models): recorded packages, verified
 #   bash scripts/giap.sh litert build [macos-arm64|linux-arm64] [--distdir DIR]   # build, package, verify, record
 #   bash scripts/giap.sh litert import DIR  # take in a package built on another host (the Jetson)
-#   bash scripts/giap.sh onnxruntime status  # Jetson: the GPU ONNX Runtime (vision and faces on TensorRT), verified
+#   bash scripts/giap.sh onnxruntime status  # Jetson: the GPU ONNX Runtime (long speech; TensorRT), verified
+#   bash scripts/giap.sh onnxruntime install # Jetson: download NVIDIA's package, check and install it (a minute)
 #   bash scripts/giap.sh onnxruntime build   # Jetson: build it from source in the background (hours), install, build engines
 #   bash scripts/giap.sh kv [status|q8|q8,q4|q4|f16|bf16|auto|K,V]  # inspect or switch KV cache quantization (POND_KV_TYPE)
 #   bash scripts/giap.sh ctx [status|8k|16k|24k|32k|48k|64k|auto|N] # inspect or configure context window n_ctx (POND_CONTEXT_SIZE)
@@ -471,7 +472,7 @@ detect_onnxruntime() {
 ortgpu_state_text() {
   case "$D_ORTGPU" in
     present)       printf 'GPU %s' "$D_ORTGPU_TAG" ;;
-    other-version) printf 'GPU %s installed, the pin is %s (CPU in use)' "$D_ORTGPU_TAG" "$ORTGPU_VERSION" ;;
+    other-version) printf 'GPU %s installed, the pins are %s and %s (CPU in use)' "$D_ORTGPU_TAG" "$ORTGPU_VERSION" "$ORTGPU_PKG_VERSION" ;;
     *)             printf 'CPU only' ;;
   esac
   [ "$D_ORTGPU_BUILD" != running ] || printf ' · GPU build running%s' "$( [ -n "$(ortgpu_progress)" ] && printf ' (%s)' "$(ortgpu_progress)")"
@@ -1094,17 +1095,20 @@ doctor_onnxruntime() {
   [ "$D_IS_JETSON" = true ] || return 0
   case "$D_ORTGPU" in
     present)
-      if ! ortgpu_report_dir "GPU ONNX Runtime installed" "$D_ORTGPU_DIR"; then
-        note "fix: bash scripts/giap.sh onnxruntime build   (packages and checks it again)"
+      if ! ortgpu_report_dir "GPU ONNX Runtime installed ($ORTGPU_STATE_FROM)" "$D_ORTGPU_DIR"; then
+        note "fix: bash scripts/giap.sh onnxruntime install   (downloads and checks it again)"
         DOC_FAIL=$((DOC_FAIL+1))
+      else
+        doctor_onnxruntime_loaded
       fi ;;
     other-version)
-      warn "the GPU ONNX Runtime installed is $D_ORTGPU_TAG; this checkout loads only $ORTGPU_VERSION, so vision and faces run on the CPU"
-      note "fix: bash scripts/giap.sh onnxruntime build"
+      warn "the GPU ONNX Runtime installed is $D_ORTGPU_TAG; this checkout loads only $ORTGPU_VERSION or $ORTGPU_PKG_VERSION, so ONNX models run on the CPU"
+      note "fix: bash scripts/giap.sh onnxruntime install"
       DOC_WARN=$((DOC_WARN+1)) ;;
     *)
-      info "vision and face models run on the CPU: no GPU ONNX Runtime installed"
-      note "build it: bash scripts/giap.sh onnxruntime build   (hours, in the background; the pond stops while it needs the memory)" ;;
+      warn "no GPU ONNX Runtime installed: long speech runs on the CPU"
+      note "fix: bash scripts/giap.sh onnxruntime install   (NVIDIA's package, about a minute)"
+      DOC_WARN=$((DOC_WARN+1)) ;;
   esac
   if [ -z "$(ortgpu_running_pid)" ] && [ -f "$(ortgpu_stopped_file)" ]; then
     warn "a GPU ONNX Runtime build stopped the pond and did not start it again"
@@ -1113,6 +1117,26 @@ doctor_onnxruntime() {
     DOC_WARN=$((DOC_WARN+1))
   fi
   return 0
+}
+
+# Which ONNX Runtime the running pond mapped: an install it has not loaded since does nothing.
+doctor_onnxruntime_loaded() {
+  local pid mapped
+  pid="$(_ortgpu_svc show -p MainPID --value "$ORTGPU_SERVICE" 2>/dev/null)"
+  case "$pid" in ''|0|*[!0-9]*) return 0 ;; esac
+  [ -r "/proc/$pid/maps" ] || return 0
+  mapped="$(awk '$6 ~ /libonnxruntime\.so/ { print $6; exit }' "/proc/$pid/maps")"
+  # The file, not its name: on the encrypted data volume the kernel names it by another path.
+  if [ -z "$mapped" ]; then
+    info "the running pond has not loaded an ONNX Runtime yet"
+  elif [ "$mapped" -ef "$D_ORTGPU_DIR/${mapped##*/}" ]; then
+    ok "the running pond uses it"
+  else
+    warn "the running pond loaded $mapped, not the GPU runtime; it changes on the next start"
+    if [ "$D_SVC_SCOPE" = system ]; then note "fix: sudo systemctl restart $ORTGPU_SERVICE"
+    else note "fix: systemctl --user restart $ORTGPU_SERVICE"; fi
+    DOC_WARN=$((DOC_WARN+1))
+  fi
 }
 
 doctor_nvmap() {
@@ -1325,6 +1349,12 @@ action_install() {
   # shellcheck disable=SC2086
   run_sh "bash scripts/install.sh$args"
   local rc=$?
+
+  # The GPU ONNX Runtime comes with the install on a Jetson, before the pond starts and loads one.
+  if [ $rc -eq 0 ] && [ "$D_IS_JETSON" = true ]; then
+    head1 "GPU ONNX Runtime"
+    ortgpu_pkg_install || warn "the GPU ONNX Runtime was not installed; long speech stays on the CPU (retry: bash scripts/giap.sh onnxruntime install)"
+  fi
 
   BUILD_STARTED_SVC=false
   if [ "${RESTART_SVC_AFTER:-false}" = true ]; then
@@ -1567,8 +1597,13 @@ action_onnxruntime() {
   local sub="${1:-status}" rc
   case "$sub" in
     status)
-      head1 "ONNX Runtime for the GPU  (vision and face models on TensorRT, Jetson only)"
+      head1 "ONNX Runtime for the GPU  (TensorRT and CUDA, Jetson only)"
       ortgpu_status "$D_DATA_DIR" ;;
+    install)
+      head1 "Install NVIDIA's ONNX Runtime $ORTGPU_PKG_VERSION with TensorRT and CUDA"
+      ortgpu_pkg_install; rc=$?
+      detect_onnxruntime
+      return $rc ;;
     build)
       head1 "Build ONNX Runtime $ORTGPU_VERSION with TensorRT and CUDA"
       info "from source on this board, as onnxruntime.ai documents for a Jetson; several hours"
@@ -1578,7 +1613,7 @@ action_onnxruntime() {
       return $rc ;;
     *)
       bad "unknown: onnxruntime $sub"
-      note "usage: giap.sh onnxruntime status | giap.sh onnxruntime build"
+      note "usage: giap.sh onnxruntime status | install | build"
       return 2 ;;
   esac
 }
@@ -2589,7 +2624,7 @@ show_menu() {
   say "  12) Build pond-server (release binary for this host)"
   say "  13) Build both (UI then server)"
   say "  15) LiteRT-LM library — status and building (.litertlm models)"
-  [ "$D_IS_JETSON" = true ] && say "  18) ONNX Runtime GPU — status and building (TensorRT)"
+  [ "$D_IS_JETSON" = true ] && say "  18) ONNX Runtime GPU — status and install (TensorRT)"
   say "  30) KV cache quantization — status and switching (q8_0, q8_0/q4_0, q4_0, f16)"
   say "  28) Context window (n_ctx) — status and sizing (8k, 16k, 32k, 48k, 64k, auto)"
   [ "$D_OS" = "linux" ] && say "  29) Swap memory — status and setup (~6 GB target)"
@@ -2637,7 +2672,7 @@ menu_loop() {
       15) action_litert_menu; pause ;;
       16) action_wifi_grant; pause ;;
       17) action_update; pause ;;
-      18) action_onnxruntime status; [ -t 0 ] && confirm "Build it now in the background?" && action_onnxruntime build; pause ;;
+      18) action_onnxruntime status; [ "$D_ORTGPU" = present ] || { [ -t 0 ] && confirm "Download and install NVIDIA's package now?" && action_onnxruntime install; }; pause ;;
       19) action_time_sync; pause ;;
       28) action_ctx_menu; pause ;;
       29) [ "$D_OS" = "linux" ] && action_swap status; pause ;;

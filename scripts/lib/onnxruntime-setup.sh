@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# onnxruntime-setup.sh — build ONNX Runtime with its TensorRT and CUDA execution providers on a
-# Jetson, the way onnxruntime.ai documents it (from source, on the device), and install it where
-# the pond loads it instead of the CPU-only runtime it downloads.
+# onnxruntime-setup.sh — put ONNX Runtime with its TensorRT and CUDA execution providers on a
+# Jetson where the pond loads it instead of the CPU-only runtime it downloads. Two ways: NVIDIA's
+# JetPack 6 package, downloaded and checked in a minute (`giap.sh onnxruntime install`), or a build
+# from source on the device, the way onnxruntime.ai documents it, in hours (`... build`).
 #
 # Sourced, never run: it defines constants and functions and does nothing else. Used by
 # scripts/giap.sh (`giap.sh onnxruntime status|build`, the banner and doctor), and by itself: a
@@ -52,6 +53,29 @@ ORTGPU_DISK_NEED_MB=4000
 # The build is killed before the disk it shares with the pond's databases drops under this.
 ORTGPU_DISK_FLOOR_MB=1536
 
+# NVIDIA's onnxruntime-gpu package for JetPack 6 (L4T R36, CUDA 12), from the Jetson AI Lab index.
+# Its libraries go in as they are, under <data_dir>/lib/onnxruntime-gpu/<ORTGPU_PKG_VERSION>/. The
+# pond loads either install and prefers a source build of ORTGPU_VERSION when both are there: must
+# match ORT_GPU_VERSIONS in crates/pond-server/src/main.rs.
+ORTGPU_PKG_VERSION="1.24.0"
+ORTGPU_PKG_FILE="onnxruntime_gpu-1.24.0-cp310-cp310-linux_aarch64.whl"
+ORTGPU_PKG_URL="https://pypi.jetson-ai-lab.io/jp6/cu126/+f/d98/0b934b9a29c1a/$ORTGPU_PKG_FILE"
+ORTGPU_PKG_SHA256="d980b934b9a29c1a9d6f39751edd7662b69fadd75556a10ff363773a58ce0950"
+ORTGPU_PKG_MB=73
+# The L4T release the package is built for (JetPack 6).
+ORTGPU_PKG_L4T="R36"
+# The download, its extraction and the install side by side came to about 400 MB.
+ORTGPU_PKG_DISK_NEED_MB=600
+# The package carries no C headers. The install's provider check compiles against the pinned
+# source tag's, which declare the same C API (24) as every 1.24 release.
+ORTGPU_HEADERS_URL="https://raw.githubusercontent.com/microsoft/onnxruntime/$ORTGPU_COMMIT/include/onnxruntime/core/session"
+_ortgpu_header_sha256() {
+  case "$1" in
+    onnxruntime_c_api.h)    printf '9ed0d7054a4e74249467365b25b415d36f51a44a6349e2a994a1812e4723d1e2' ;;
+    onnxruntime_ep_c_api.h) printf 'e94ac3490697bdb107844fa9d403952ee7136134132a057eae5c1207b57ce352' ;;
+  esac
+}
+
 ORTGPU_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _ORTGPU_NL='
 '
@@ -93,6 +117,8 @@ _ortgpu_svc() { # <systemctl verb and args, ending in the unit>
   case "$1" in is-active|show) systemctl "$@" ;; *) sudo -n systemctl "$@" ;; esac
 }
 ortgpu_install_dir() { printf '%s/lib/onnxruntime-gpu/%s' "${1:-$(ortgpu_data_dir)}" "$ORTGPU_VERSION"; }
+ortgpu_pkg_dir()     { printf '%s/lib/onnxruntime-gpu/%s' "${1:-$(ortgpu_data_dir)}" "$ORTGPU_PKG_VERSION"; }
+ortgpu_download_dir() { printf '%s/download' "$(ortgpu_home)"; }
 
 # ── the host ─────────────────────────────────────────────────────────────────
 
@@ -109,6 +135,11 @@ ortgpu_cuda_arch() {
     *tegra234*) printf '87' ;;
   esac
   return 0
+}
+
+# The L4T release, as R36 for JetPack 6. Empty when the release file does not say.
+ortgpu_l4t_release() {
+  sed -n 's/^# \(R[0-9][0-9]*\) .*/\1/p' "${ORTGPU_TEGRA_RELEASE:-/etc/nv_tegra_release}" 2>/dev/null | head -1
 }
 
 ortgpu_cuda_home() { printf '%s' "${ORTGPU_CUDA_HOME:-/usr/local/cuda}"; }
@@ -757,20 +788,152 @@ ortgpu_build_start() {
   _ortgpu_out note "log:      tail -f $(ortgpu_log_file)"
 }
 
+# ── NVIDIA's package ─────────────────────────────────────────────────────────
+
+ortgpu_pkg_check_prereqs() {
+  local n=0 t l4t cuda
+  if ! ortgpu_is_jetson; then
+    _ortgpu_out bad "the GPU ONNX Runtime is for a Jetson; this host is $(uname -s)/$(uname -m)"
+    return 1
+  fi
+  if [ -z "$(ortgpu_cuda_arch)" ]; then
+    _ortgpu_out bad "this Jetson is not an Orin (tegra234); the package is built for sm_87"; n=$((n + 1))
+  fi
+  l4t="$(ortgpu_l4t_release)"
+  if [ "$l4t" != "$ORTGPU_PKG_L4T" ]; then
+    _ortgpu_out bad "this board runs L4T ${l4t:-unknown}; the package is built for JetPack 6 ($ORTGPU_PKG_L4T)"
+    _ortgpu_out note "build one for this release instead: bash scripts/giap.sh onnxruntime build"; n=$((n + 1))
+  fi
+  cuda="$(ortgpu_cuda_version)"
+  case "$cuda" in
+    12.*) ;;
+    *) _ortgpu_out bad "CUDA is ${cuda:-not installed}; the package needs CUDA 12"; _ortgpu_out note "fix: sudo apt-get install nvidia-jetpack"; n=$((n + 1)) ;;
+  esac
+  [ -n "$(ortgpu_trt_version)" ] || { _ortgpu_out bad "no TensorRT headers in $(ortgpu_nv_include), which say its version"; _ortgpu_out note "fix: sudo apt-get install libnvinfer-dev"; n=$((n + 1)); }
+  [ -n "$(ortgpu_cudnn_version)" ] || { _ortgpu_out bad "no cuDNN headers, which say its version"; _ortgpu_out note "fix: sudo apt-get install libcudnn9-dev-cuda-12"; n=$((n + 1)); }
+  for t in curl python3; do
+    command -v "$t" >/dev/null 2>&1 || { _ortgpu_out bad "$t is not installed"; n=$((n + 1)); }
+  done
+  [ "$n" -eq 0 ]
+}
+
+# The manifest's first line for the package. The fields cache_tag in onnx_gpu.rs reads (the
+# version, tensorrt, sm_) are the build's; "package" names the file and checksum it came from.
+ortgpu_pkg_manifest_header() { # <cuda arch> <cuda> <tensorrt> <cudnn>
+  printf 'onnxruntime-gpu %s | package %s sha256 %s | headers onnxruntime %s | installed %s on linux-aarch64 | cuda %s | tensorrt %s | cudnn %s | sm_%s' \
+    "$ORTGPU_PKG_VERSION" "$ORTGPU_PKG_FILE" "$ORTGPU_PKG_SHA256" "$ORTGPU_COMMIT" "$(date -u '+%Y-%m-%dT%H:%MZ')" "$2" "$3" "$4" "$1"
+}
+
+# Whether <dest> verifies and came from this package, for the CUDA and TensorRT the device has now.
+_ortgpu_pkg_current() { # <dest> <cuda> <tensorrt>
+  local h
+  [ -f "$1/MANIFEST.sha256" ] || return 1
+  h="$(sed -n 1p "$1/MANIFEST.sha256")"
+  case "$h" in *"| package $ORTGPU_PKG_FILE sha256 $ORTGPU_PKG_SHA256 |"*) ;; *) return 1 ;; esac
+  [ "$(_ortgpu_header_field "$h" cuda)" = "$2" ] && [ "$(_ortgpu_header_field "$h" tensorrt)" = "$3" ] || return 1
+  ortgpu_verify "$1"
+}
+
+# Copy what the pond loads out of the extracted package into <stage>, with the C headers.
+_ortgpu_pkg_stage() { # <extracted package> <stage>
+  local capi="$1/onnxruntime/capi" stage="$2" lib h want got
+  cp "$capi/libonnxruntime.so.$ORTGPU_PKG_VERSION" "$stage/" || { _ortgpu_out bad "the package has no libonnxruntime.so.$ORTGPU_PKG_VERSION"; return 1; }
+  for lib in $ORTGPU_LIBS; do
+    cp "$capi/$lib" "$stage/" || { _ortgpu_out bad "the package has no $lib"; return 1; }
+  done
+  cp "$1/onnxruntime/LICENSE" "$stage/LICENSE" || return 1
+  cp "$1/onnxruntime/ThirdPartyNotices.txt" "$stage/ThirdPartyNotices.txt" || return 1
+  mkdir -p "$stage/include" || return 1
+  for h in $ORTGPU_HEADERS; do
+    curl -fsSL --retry 3 --max-time 120 -o "$stage/include/$h" "$ORTGPU_HEADERS_URL/$h" || { _ortgpu_out bad "could not download $h from github.com"; return 1; }
+    want="$(_ortgpu_header_sha256 "$h")"; got="$(_ortgpu_sha256 "$stage/include/$h")"
+    [ -n "$want" ] && [ "$got" = "$want" ] || { _ortgpu_out bad "$h does not match its pinned checksum"; return 1; }
+  done
+  chmod 644 "$stage"/*.so* "$stage"/LICENSE "$stage"/ThirdPartyNotices.txt "$stage"/include/* || return 1
+}
+
+# ortgpu_pkg_install: download NVIDIA's package, check it against the pinned checksum, take its
+# libraries, verify them on this device (every library resolves, the runtime loads its CUDA and
+# TensorRT providers), and install them. A current install is left as it is. The running pond
+# keeps the runtime it loaded until it restarts.
+ortgpu_pkg_install() {
+  local arch cuda trt cudnn dest work wheel got free staging stage line progress
+  ortgpu_pkg_check_prereqs || return 1
+  arch="$(ortgpu_cuda_arch)"; cuda="$(ortgpu_cuda_version)"; trt="$(ortgpu_trt_version)"; cudnn="$(ortgpu_cudnn_version)"
+  dest="$(ortgpu_pkg_dir)"
+  if _ortgpu_pkg_current "$dest" "$cuda" "$trt"; then
+    _ortgpu_out ok "NVIDIA's ONNX Runtime $ORTGPU_PKG_VERSION is installed: $ORTGPU_VERIFY_FILES files verified in $dest"
+    return 0
+  fi
+  if [ "${DRY_RUN:-false}" = true ]; then
+    _ortgpu_out info "would download $ORTGPU_PKG_URL ($ORTGPU_PKG_MB MB), check sha256 $ORTGPU_PKG_SHA256, and install it in $dest"
+    return 0
+  fi
+  free="$(_ortgpu_disk_free_mb "$(ortgpu_home)")"
+  if [ -n "$free" ] && [ "$free" -lt "$ORTGPU_PKG_DISK_NEED_MB" ]; then
+    _ortgpu_out bad "$free MB free on the disk; the install needs about $ORTGPU_PKG_DISK_NEED_MB MB while it runs"
+    return 1
+  fi
+  work="$(ortgpu_download_dir)"
+  rm -rf "$work"; mkdir -p "$work/extract" || return 1
+  wheel="$work/$ORTGPU_PKG_FILE"
+  _ortgpu_out info "downloading $ORTGPU_PKG_FILE ($ORTGPU_PKG_MB MB) from pypi.jetson-ai-lab.io"
+  # A progress bar on a terminal; a log (the install, a service) gets only errors.
+  if [ -t 2 ]; then progress=--progress-bar; else progress=-sS; fi
+  if ! curl -fL "$progress" --retry 3 --max-time 1800 -o "$wheel" "$ORTGPU_PKG_URL"; then
+    _ortgpu_out bad "the download failed; nothing was installed"; rm -rf "$work"; return 1
+  fi
+  got="$(_ortgpu_sha256 "$wheel")"
+  if [ "$got" != "$ORTGPU_PKG_SHA256" ]; then
+    _ortgpu_out bad "the download does not match its pinned checksum; nothing was installed"
+    _ortgpu_out note "expected $ORTGPU_PKG_SHA256"
+    _ortgpu_out note "got      ${got:-nothing}"
+    rm -rf "$work"; return 1
+  fi
+  _ortgpu_out ok "checksum matches ($ORTGPU_PKG_SHA256)"
+  if ! python3 -I -m zipfile -e "$wheel" "$work/extract"; then
+    _ortgpu_out bad "could not unpack the package; nothing was installed"; rm -rf "$work"; return 1
+  fi
+  # Staged beside the install so it moves in with one rename; in the login's own tree when
+  # agamemnon owns the data directory.
+  staging="$(dirname "$dest")"
+  if _ortgpu_agamemnon; then staging="$(ortgpu_home)/stage"; fi
+  mkdir -p "$staging" || { rm -rf "$work"; return 1; }
+  stage="$(mktemp -d "$staging/.stage.XXXXXX")" || { rm -rf "$work"; return 1; }
+  chmod 755 "$stage"
+  if ! _ortgpu_pkg_stage "$work/extract" "$stage" \
+    || ! ortgpu_write_manifest "$stage" "$(ortgpu_pkg_manifest_header "$arch" "$cuda" "$trt" "$cudnn")"; then
+    _ortgpu_out bad "could not package the install; nothing was installed"
+    rm -rf "$stage" "$work"; return 1
+  fi
+  rm -rf "$work"
+  if ! ortgpu_verify "$stage"; then
+    _ortgpu_out bad "the package fails its checks on this device; nothing was installed"
+    printf '%s\n' "$ORTGPU_VERIFY_PROBLEMS" | while IFS= read -r line; do _ortgpu_out note "$line"; done
+    rm -rf "$stage"; return 1
+  fi
+  _ortgpu_install "$stage" "$dest" || { rm -rf "$stage"; _ortgpu_out bad "could not move the install into $dest"; return 1; }
+  _ortgpu_out ok "NVIDIA's ONNX Runtime $ORTGPU_PKG_VERSION with TensorRT and CUDA: $ORTGPU_VERIFY_FILES files verified in $dest"
+  _ortgpu_out note "the pond loads it when it next starts"
+}
+
 # ── state, for the banner, doctor and status ─────────────────────────────────
 
-# ortgpu_state [data dir]: ORTGPU_STATE is none, present or other-version for the install, and
-# ORTGPU_STATE_DIR where it is. Reads one line, hashes nothing.
+# ortgpu_state [data dir]: ORTGPU_STATE is none, present or other-version for the install the pond
+# loads (a source build of ORTGPU_VERSION first, then the package), ORTGPU_STATE_DIR where it is,
+# and ORTGPU_STATE_FROM build or package. Reads one line, hashes nothing.
 ortgpu_state() {
   local dir h v base
   base="$(dirname "$(ortgpu_install_dir "${1:-}")")"
-  dir="$(ortgpu_install_dir "${1:-}")"
-  ORTGPU_STATE=none; ORTGPU_STATE_DIR="$dir"; ORTGPU_STATE_TAG=""
-  if [ -f "$dir/MANIFEST.sha256" ]; then
+  ORTGPU_STATE=none; ORTGPU_STATE_DIR="$(ortgpu_install_dir "${1:-}")"; ORTGPU_STATE_TAG=""; ORTGPU_STATE_FROM=""
+  for dir in "$(ortgpu_install_dir "${1:-}")" "$(ortgpu_pkg_dir "${1:-}")"; do
+    [ -f "$dir/MANIFEST.sha256" ] || continue
     h="$(sed -n 1p "$dir/MANIFEST.sha256")"
-    ORTGPU_STATE=present; ORTGPU_STATE_TAG="$(_ortgpu_header_version_of "$h") (TensorRT $(_ortgpu_header_field "$h" tensorrt))"
+    ORTGPU_STATE=present; ORTGPU_STATE_DIR="$dir"
+    ORTGPU_STATE_TAG="$(_ortgpu_header_version_of "$h") (TensorRT $(_ortgpu_header_field "$h" tensorrt))"
+    case "$h" in *"| package "*) ORTGPU_STATE_FROM=package ;; *) ORTGPU_STATE_FROM=build ;; esac
     return 0
-  fi
+  done
   for h in "$base"/*/MANIFEST.sha256; do
     [ -f "$h" ] || continue
     v="$(_ortgpu_header_version_of "$(sed -n 1p "$h")")"
@@ -826,16 +989,16 @@ ortgpu_report_build() {
 # ortgpu_status [data dir]: the pin, the installed runtime (verified), and the build.
 ortgpu_status() {
   local rc=0 whl
-  _ortgpu_out info "pin: ONNX Runtime $ORTGPU_VERSION ($ORTGPU_COMMIT) with TensorRT and CUDA, for a Jetson"
+  _ortgpu_out info "pins: NVIDIA's package $ORTGPU_PKG_VERSION (sha256 $ORTGPU_PKG_SHA256), or a source build of $ORTGPU_VERSION ($ORTGPU_COMMIT)"
   ortgpu_state "${1:-}"
   case "$ORTGPU_STATE" in
     none)
       _ortgpu_out info "not installed: the pond runs its ONNX models on the CPU"
-      if ortgpu_is_jetson; then _ortgpu_out note "build: bash scripts/giap.sh onnxruntime build   (hours; the pond stops while it needs the memory)"; fi ;;
+      if ortgpu_is_jetson; then _ortgpu_out note "install: bash scripts/giap.sh onnxruntime install   (NVIDIA's package, about a minute)"; fi ;;
     other-version)
-      _ortgpu_out warn "installed is $ORTGPU_STATE_TAG ($ORTGPU_STATE_DIR); the pond loads only $ORTGPU_VERSION"
-      _ortgpu_out note "fix: bash scripts/giap.sh onnxruntime build"; rc=1 ;;
-    present) ortgpu_report_dir "installed" "$ORTGPU_STATE_DIR" || rc=1 ;;
+      _ortgpu_out warn "installed is $ORTGPU_STATE_TAG ($ORTGPU_STATE_DIR); the pond loads only $ORTGPU_VERSION or $ORTGPU_PKG_VERSION"
+      _ortgpu_out note "fix: bash scripts/giap.sh onnxruntime install"; rc=1 ;;
+    present) ortgpu_report_dir "installed ($ORTGPU_STATE_FROM)" "$ORTGPU_STATE_DIR" || rc=1 ;;
   esac
   ortgpu_report_build
   for whl in "$(ortgpu_home)"/dist/*.whl "$(ortgpu_out_dir)"/dist/*.whl; do
