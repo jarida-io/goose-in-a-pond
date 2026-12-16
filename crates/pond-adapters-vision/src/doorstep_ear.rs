@@ -24,7 +24,8 @@ use pond_core::user_data::ports::camera_storage::CameraStorage;
 use pond_core::user_data::ports::settings::SettingsRepository;
 use pond_core::user_data::ports::vision::{DeliverySpeechJudge, SpeechTranscriber};
 use pond_core::user_data::services::delivery_speech::{
-    delivery_phrase, listening, SpeechSegmenter, CHUNK, DELIVERY_PROMPT, PERSON_WINDOW, SAMPLE_RATE,
+    delivery_phrase, is_looping, listening, SpeechSegmenter, CHUNK, DELIVERY_PROMPT, PERSON_WINDOW,
+    SAMPLE_RATE,
 };
 use pond_voice::dsp::SpeechDetector;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -180,7 +181,7 @@ pub struct EarParts {
 /// What became of one spoken segment.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Heard {
-    /// Whisper wrote nothing down, or failed.
+    /// Whisper wrote nothing down, failed, or came back looping on one phrase.
     Nothing,
     /// No delivery word in what was said.
     NoDeliveryWord,
@@ -215,6 +216,17 @@ pub async fn hear(
         }
     };
     // The words stay out of the log: they are a passer-by's speech.
+    if is_looping(&transcript) {
+        tracing::info!(
+            target: "giap::trace",
+            kind = "doorstep_speech",
+            camera = %camera_id,
+            seconds,
+            outcome = "looping",
+            "doorstep speech came back as a loop, which is Whisper's, not what was said"
+        );
+        return Heard::Nothing;
+    }
     let Some(phrase) = delivery_phrase(&transcript) else {
         tracing::info!(
             target: "giap::trace",
@@ -687,7 +699,25 @@ mod tests {
         hear(&parts, "camera-1", &[0.0; 16_000], &Mutex::new(None)).await;
         assert_eq!(transcriber.heard(), 1);
         assert_eq!(transcriber.prompt().as_deref(), Some(DELIVERY_PROMPT));
-        assert!(DELIVERY_PROMPT.contains("parcel"));
+        assert!(DELIVERY_PROMPT.to_lowercase().contains("parcel"));
+    }
+
+    #[tokio::test]
+    async fn a_looping_transcript_never_reaches_the_model() {
+        let (parts, judge, storage) = ear(
+            "you can sign here, you can sign here, you can sign here",
+            DeliveryVerdict::Delivery(String::new()),
+        );
+        assert_eq!(
+            hear(&parts, "camera-1", &[0.0; 16_000], &Mutex::new(None)).await,
+            Heard::Nothing
+        );
+        assert_eq!(judge.asked(), 0);
+        assert!(storage
+            .list_events("camera-1", 10)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]

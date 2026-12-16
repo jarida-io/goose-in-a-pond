@@ -82,11 +82,26 @@ impl SpeechSegmenter {
     }
 }
 
-/// What Whisper reads before a doorstep segment. A small model hears "parcel" as "puzzle"
-/// without it (seen on the Jetson, 2026-12-16): a courier's own words as the text before the
-/// audio make it lean to them. Whisper drops a transcript that only echoes this back.
-pub const DELIVERY_PROMPT: &str = "At the door, a courier: \"Hello, delivery. I have a parcel \
-for you, a package from Glovo, Jumia or DHL. Your order. Can you sign here? Nimeleta mzigo.\"";
+/// What Whisper reads before a doorstep segment: the words alone. Without a prompt tiny.en
+/// heard "parcel" as "puzzle"; with a courier's whole line as the prompt it wrote that line's
+/// phrases into unrelated speech ("you can sign here" four times over, "Nimeleta mzig" in a
+/// conversation), seen on the Jetson on 2026-12-16. Nouns lean it to the words without handing
+/// it sentences to repeat. Whisper drops a transcript that only echoes this back.
+pub const DELIVERY_PROMPT: &str = "Parcel, package, letter, delivery, courier.";
+
+/// Whether `transcript` loops: some run of three words comes three times or more. Whisper
+/// does this on noise and on speech it cannot follow, and the loop is not what was said.
+pub fn is_looping(transcript: &str) -> bool {
+    let words: Vec<String> = transcript
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    let runs: Vec<String> = words.windows(3).map(|w| w.join(" ")).collect();
+    runs.iter()
+        .any(|run| runs.iter().filter(|other| *other == run).count() >= 3)
+}
 
 /// Words a courier says at a door, in English and Swahili, and couriers' names heard in Kenya.
 /// Matched as whole words in a lower-cased transcript with its punctuation removed.
@@ -99,6 +114,14 @@ pub const DELIVERY_PHRASES: &[&str] = &[
     "package",
     "parcel",
     "courier",
+    "letter",
+    "letters",
+    "envelope",
+    "mail",
+    "documents",
+    "groceries",
+    "your food",
+    "your shopping",
     "sign here",
     "sign for",
     "signature",
@@ -148,10 +171,13 @@ pub const DELIVERY_SYSTEM: &str = "\
 You hear one stretch of speech picked up by a home's doorstep camera while someone \
 was at the door, written down by speech recognition that makes mistakes.
 
-Answer whether the speaker is delivering something to the home: a parcel, a package, \
-food, a letter or shopping, or asking someone to come for, collect or sign for a \
-delivery. Talking about a delivery somewhere else, a phone call, a song or the radio \
-is not a delivery at this door.
+Answer true only when the words say plainly that the speaker has brought something \
+to this home now (a parcel, a package, food, a letter or shopping), or is asking \
+someone to come for, collect or sign for it. Answer false when the words are garbled, \
+cut off or make no sense, when a word such as package, order or sign only comes up \
+in passing, when the speaker talks about a delivery somewhere else or another time, \
+and when it could be a phone call, a television, the radio, a song or people talking \
+inside the house. When unsure, answer false.
 
 Reply with one JSON object and nothing else: \
 {\"delivery\": true or false, \"reason\": \"under ten words\"}";
@@ -269,9 +295,43 @@ mod tests {
         );
         assert_eq!(delivery_phrase("Nimeleta mzigo wako"), Some("mzigo"));
         assert_eq!(delivery_phrase("Glovo order, for Jerry"), Some("glovo"));
+        assert_eq!(delivery_phrase("I have a letter for you"), Some("letter"));
+        assert_eq!(delivery_phrase("Your food is here"), Some("your food"));
+        assert_eq!(
+            delivery_phrase("an envelope for the house"),
+            Some("envelope")
+        );
         // "ups" inside another word is not the courier.
         assert_eq!(delivery_phrase("cups and upstairs"), None);
         assert_eq!(delivery_phrase("good morning, is the gate open"), None);
+    }
+
+    #[test]
+    fn whisper_is_given_words_not_sentences_it_could_repeat() {
+        for word in ["parcel", "package", "letter", "delivery", "courier"] {
+            assert!(DELIVERY_PROMPT.to_lowercase().contains(word), "{word}");
+        }
+        assert!(delivery_phrase(DELIVERY_PROMPT).is_some());
+        for phrase in ["sign here", "your order", "mzigo"] {
+            assert!(!DELIVERY_PROMPT.to_lowercase().contains(phrase), "{phrase}");
+        }
+    }
+
+    #[test]
+    fn a_transcript_that_loops_is_caught_and_ordinary_speech_is_not() {
+        assert!(is_looping(
+            "If you have to, you can sign here, you can sign here, you can sign here, you can sign here"
+        ));
+        assert!(!is_looping(
+            "Hi, I have a parcel for you. Can you sign here?"
+        ));
+        assert!(!is_looping("sign here, sign here"));
+        assert!(!is_looping(""));
+    }
+
+    #[test]
+    fn the_judge_is_told_to_say_no_when_unsure() {
+        assert!(DELIVERY_SYSTEM.contains("When unsure, answer false."));
     }
 
     #[test]

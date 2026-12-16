@@ -1466,7 +1466,9 @@ path (`/dev/video2`) carries no audio, so a USB camera's microphone is named as 
 every running ear under `ears` with its loudness over the last second (`level_dbfs`), whether a
 person was seen recently enough to listen (`listening`) and `last_speech_at`, never what was said. Silero marks speech, and only within 90 s of a `person` event on that
 camera is a spoken segment (at most 8 s) cut and written down by serve's Whisper, in the slot the
-room uses. A transcript with no delivery word (English and Swahili words and courier names in
+room uses. Whisper is given the delivery nouns (`DELIVERY_PROMPT`) as the text before the
+segment, so a small model writes "parcel" rather than "puzzle"; a transcript that loops on one
+phrase (`is_looping`) is Whisper's and is dropped. A transcript with no delivery word (English and Swahili words and courier names in
 `delivery_speech.rs :: DELIVERY_PHRASES`) is dropped without asking anything. One with a word is
 put to the chat model with a fixed yes-or-no question (`DeliverySpeechJudge`, Task lane); a no
 drops it, and a yes or an answer it could not give raises one `delivery_speech` event per visit.
