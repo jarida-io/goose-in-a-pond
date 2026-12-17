@@ -13,6 +13,7 @@ use async_trait::async_trait;
 use pond_adapters_whisper::{wake_model, WhisperRsInput};
 use pond_audio::MicHandle;
 use pond_core::models::ports::voice_input::ModelHears;
+use pond_core::user_data::ports::vision::SpeechTranscriber;
 
 use crate::speech_model::SpeechEngine;
 use crate::voice_models::WhisperModel;
@@ -156,12 +157,22 @@ impl ServeWhisper {
     /// tiny.en while the chat model hears; otherwise the full model when it is loaded or there
     /// is room for it, else the wake-only copy.
     pub fn transcribe_wav(&self, wav: &[u8]) -> Result<String> {
+        self.transcribe_with(|whisper| whisper.transcribe_wav_bytes(wav))
+    }
+
+    /// 16 kHz mono samples through the same model choice as [`Self::transcribe_wav`], with
+    /// `prompt` read by Whisper as the text before the audio, so it leans to those words.
+    pub fn transcribe_pcm_prompted(&self, samples: &[f32], prompt: &str) -> Result<String> {
+        self.transcribe_with(|whisper| whisper.transcribe_pcm_prompted(samples, Some(prompt)))
+    }
+
+    fn transcribe_with(&self, run: impl Fn(&WhisperRsInput) -> Result<String>) -> Result<String> {
         if self.model_hears() {
             let whisper = match self.tiny_on_disk() {
                 Some(tiny) => self.hold(&self.full, tiny, "tiny", WhisperRsInput::new)?,
                 None => self.wake()?,
             };
-            let out = whisper.transcribe_wav_bytes(wav);
+            let out = run(&whisper);
             self.release_unheld("model_hears");
             return out;
         }
@@ -170,7 +181,7 @@ impl ServeWhisper {
             .is_some_and(|h| h.path == self.full_path());
         let available = available_mb();
         if loaded || available.is_none_or(|mb| mb >= FULL_NEEDS_AVAILABLE_MB) {
-            return self.full()?.transcribe_wav_bytes(wav);
+            return run(&*self.full()?);
         }
         tracing::info!(
             target: "giap::trace",
@@ -179,7 +190,7 @@ impl ServeWhisper {
             needs_mb = FULL_NEEDS_AVAILABLE_MB,
             "transcribing with the wake-only Whisper: too little memory for the full one"
         );
-        self.wake()?.transcribe_wav_bytes(wav)
+        run(&*self.wake()?)
     }
 
     /// The states the loaded models hold, for the room's memory lines.
@@ -314,4 +325,19 @@ fn available_mb() -> Option<u64> {
         .find_map(|l| l.strip_prefix("MemAvailable:"))
         .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
         .map(|kb| kb / 1024)
+}
+
+/// serve's Whisper as the doorstep ear's [`SpeechTranscriber`]: the same slots the room and
+/// `/transcribe` use, so the doorstep never loads a second model, and the full model only when
+/// there is room for it.
+pub struct DoorstepTranscriber(pub Arc<ServeWhisper>);
+
+#[async_trait]
+impl SpeechTranscriber for DoorstepTranscriber {
+    async fn transcribe(&self, samples: &[f32], prompt: &str) -> Result<String> {
+        let whisper = self.0.clone();
+        let (samples, prompt) = (samples.to_vec(), prompt.to_string());
+        tokio::task::spawn_blocking(move || whisper.transcribe_pcm_prompted(&samples, &prompt))
+            .await?
+    }
 }

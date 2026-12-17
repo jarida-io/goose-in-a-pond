@@ -24,6 +24,8 @@ pub struct VisionBusConfig {
     pub face_detection_enabled: bool,
     pub face_on_motion: bool,
     pub enabled_event_types: Vec<String>,
+    /// When parcels are announced: in daylight at the house (`daylight`).
+    pub daylight: pond_core::user_data::domain::daylight::Daylight,
 }
 
 impl Default for VisionBusConfig {
@@ -44,6 +46,11 @@ impl VisionBusConfig {
             face_detection_enabled: s.vision_face_recognition_enabled,
             face_on_motion: s.vision_face_on_motion,
             enabled_event_types: policy::normalize_event_types(&s.vision_event_types),
+            daylight: pond_core::user_data::domain::daylight::Daylight::from_home(
+                s.weather_latitude,
+                s.weather_longitude,
+                &s.timezone,
+            ),
         }
     }
 
@@ -54,6 +61,8 @@ impl VisionBusConfig {
             "pet",
             "vehicle",
             "package",
+            "package_removed",
+            "delivery_speech",
             "face_detected",
             "face_recognized",
             "face_unknown",
@@ -179,6 +188,8 @@ pub struct LiveCameraRegistry {
     cameras_allowed: Arc<watch::Sender<bool>>,
     settings_changed: Arc<Notify>,
     known_people: Arc<RwLock<Vec<KnownPerson>>>,
+    /// When each camera's tracker last had a person in view: what the doorstep ear listens by.
+    people_seen: Arc<RwLock<HashMap<String, Instant>>>,
 }
 
 #[derive(Clone)]
@@ -228,6 +239,7 @@ impl LiveCameraRegistry {
             cameras_allowed: Arc::new(cameras_allowed),
             settings_changed: Arc::new(Notify::new()),
             known_people: Arc::new(RwLock::new(Vec::new())),
+            people_seen: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -486,6 +498,16 @@ impl LiveCameraRegistry {
             .or_insert_with(LiveFeedEntry::new)
             .tx
             .subscribe()
+    }
+
+    /// A person is in `camera_id`'s view now; called on every detector pass that tracks one.
+    pub fn note_person_in_view(&self, camera_id: &str) {
+        write(&self.people_seen).insert(camera_id.to_string(), Instant::now());
+    }
+
+    /// When `camera_id` last had a person in view, while one stays in view as well as after.
+    pub fn person_seen_at(&self, camera_id: &str) -> Option<Instant> {
+        read(&self.people_seen).get(camera_id).copied()
     }
 
     /// Forget a camera's frames; its open MJPEG streams end.

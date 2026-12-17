@@ -14,6 +14,8 @@ pub const EVENT_TYPES: &[&str] = &[
     "pet",
     "vehicle",
     "package",
+    "package_removed",
+    "delivery_speech",
     "face_detected",
     "face_recognized",
     "face_unknown",
@@ -92,6 +94,48 @@ pub fn normalize_settings(s: &mut Settings) {
     s.vision_event_cooldown_secs = clamp_event_cooldown_secs(s.vision_event_cooldown_secs);
     s.vision_classifier_confidence = clamp_classifier_confidence(s.vision_classifier_confidence);
     s.vision_event_types = normalize_event_types(&s.vision_event_types);
+    s.vision_extra_cameras = normalize_extra_cameras(&s.vision_extra_cameras, &camera_id(s));
+}
+
+/// A camera beside the main one (`vision_camera_url`): its own capture, events and ear, with the
+/// main camera's frame rate, motion sensitivity and event types.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CameraSource {
+    /// The `camera_id` its events carry, such as `"gate"`.
+    pub id: String,
+    /// What it captures from: an RTSP or HTTP address, or a device path such as `/dev/video2`.
+    pub url: String,
+    /// Where its audio comes from. Empty takes it from `url`, which only a network stream can
+    /// carry; a USB camera's microphone is named as `alsa:<device>` or `pulse:<source>`.
+    #[serde(default)]
+    pub audio_url: String,
+    /// Listen to its audio for a delivery announced at the door. Off unless turned on.
+    #[serde(default)]
+    pub listen_for_deliveries: bool,
+}
+
+/// The extra cameras with their fields trimmed, keeping the first of each `id` and dropping one
+/// with no `id` or `url` or the main camera's `id`, which two captures cannot share.
+pub fn normalize_extra_cameras(cameras: &[CameraSource], main_id: &str) -> Vec<CameraSource> {
+    let mut out: Vec<CameraSource> = Vec::with_capacity(cameras.len());
+    for c in cameras {
+        let id = c.id.trim();
+        let url = c.url.trim();
+        if id.is_empty()
+            || url.is_empty()
+            || id.eq_ignore_ascii_case(main_id)
+            || out.iter().any(|o| o.id.eq_ignore_ascii_case(id))
+        {
+            continue;
+        }
+        out.push(CameraSource {
+            id: id.to_string(),
+            url: url.to_string(),
+            audio_url: c.audio_url.trim().to_string(),
+            listen_for_deliveries: c.listen_for_deliveries,
+        });
+    }
+    out
 }
 
 /// What one camera event carries; a type filter keeps it when any carried signal is enabled.
@@ -104,17 +148,44 @@ pub struct EventSignals<'a> {
 }
 
 impl EventSignals<'_> {
-    /// `enabled` empty keeps everything.
+    /// `enabled` empty keeps everything. `package_removed` and `delivery_speech` also pass where
+    /// `package` is on, so a household that chose its types before they existed still hears of
+    /// them.
     pub fn passes(&self, enabled: &[String]) -> bool {
         if enabled.is_empty() {
             return true;
         }
         let on = |signal: &str| enabled.iter().any(|e| e.eq_ignore_ascii_case(signal));
         on(self.event_type)
+            || ((self.event_type.eq_ignore_ascii_case("package_removed")
+                || self.event_type.eq_ignore_ascii_case("delivery_speech"))
+                && on("package"))
             || (self.face_detected && on("face_detected"))
             || (self.face_recognized && on("face_recognized"))
             || (self.face_unknown && on("face_unknown"))
     }
+}
+
+/// What the picture model made of a parcel candidate, with its own short reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParcelVerdict {
+    /// Something has been left there: announce it.
+    Parcel(String),
+    /// Nothing left there, such as a moved chair or a shadow: say nothing.
+    NotAParcel(String),
+    /// The model could not look, or its answer could not be read: announce it unconfirmed.
+    Unchecked(String),
+}
+
+/// What the chat model made of delivery words heard at the door, with its own short reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeliveryVerdict {
+    /// Someone at the door is delivering something: announce it.
+    Delivery(String),
+    /// The words were about something else, such as a phone call: say nothing.
+    NotADelivery(String),
+    /// The model could not answer, or its answer could not be read: announce it unconfirmed.
+    Unchecked(String),
 }
 
 /// One captured camera frame, packed RGB24 (`len == width * height * 3`).
@@ -356,6 +427,58 @@ mod tests {
         ];
         assert_eq!(normalize_event_types(&raw), vec!["person", "pet"]);
         assert!(normalize_event_types(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_removed_parcel_passes_wherever_parcels_do() {
+        let removed = EventSignals {
+            event_type: "package_removed",
+            face_detected: false,
+            face_recognized: false,
+            face_unknown: false,
+        };
+        let chosen_before = vec!["person".to_string(), "package".to_string()];
+        assert!(removed.passes(&chosen_before));
+        assert!(!removed.passes(&["person".to_string()]));
+        assert!(removed.passes(&["package_removed".to_string()]));
+    }
+
+    #[test]
+    fn extra_cameras_keep_one_capture_per_id_and_never_the_main_camera_s() {
+        let cam = |id: &str, url: &str| CameraSource {
+            id: id.into(),
+            url: url.into(),
+            audio_url: " alsa:hw:CARD=C920 ".into(),
+            listen_for_deliveries: true,
+        };
+        let kept = normalize_extra_cameras(
+            &[
+                cam(" gate ", " /dev/video2 "),
+                cam("GATE", "rtsp://other"),
+                cam("camera-1", "rtsp://main-again"),
+                cam("", "rtsp://nameless"),
+                cam("porch", " "),
+                cam("garden", "rtsp://garden"),
+            ],
+            "camera-1",
+        );
+        let ids: Vec<&str> = kept.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["gate", "garden"]);
+        assert_eq!(kept[0].url, "/dev/video2");
+        assert_eq!(kept[0].audio_url, "alsa:hw:CARD=C920");
+    }
+
+    #[test]
+    fn a_heard_delivery_passes_wherever_parcels_do() {
+        let heard = EventSignals {
+            event_type: "delivery_speech",
+            face_detected: false,
+            face_recognized: false,
+            face_unknown: false,
+        };
+        assert!(heard.passes(&["package".to_string()]));
+        assert!(heard.passes(&["delivery_speech".to_string()]));
+        assert!(!heard.passes(&["person".to_string()]));
     }
 
     #[test]

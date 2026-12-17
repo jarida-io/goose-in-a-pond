@@ -24,3 +24,8 @@ ort = { version = "=2.0.0-rc.12", default-features = false, features = ["load-dy
 
 [dev-dependencies]
 chrono = { workspace = true }
+# For examples/vision_eval.rs: the vision pipeline replayed over recorded clips.
+pond-adapters-vision = { workspace = true }
+pond-core = { workspace = true, features = ["test-mocks"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
