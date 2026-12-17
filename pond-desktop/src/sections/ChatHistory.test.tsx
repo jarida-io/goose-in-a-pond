@@ -215,4 +215,28 @@ describe("where a conversation started", () => {
     expect(document.querySelectorAll(".chist__card").length).toBe(1);
     expect(screen.getByText("From my phone")).toBeTruthy();
   });
+
+  it("pins the Goose thread first, even when other conversations are newer", () => {
+    render(
+      <ChatHistory
+        sessions={[
+          session({ id: "a", title: "Newest", surface: "room" }),
+          session({ id: "b", title: "Newer", surface: "phone" }),
+          session({ id: "goose-1", title: "Goose", surface: "goose" }),
+          session({ id: "c", title: "Older", surface: "phone" }),
+        ]}
+        loading={false}
+        onOpen={() => {}}
+        onNewChat={() => {}}
+        onDelete={() => {}}
+      />,
+    );
+    const titles = [...document.querySelectorAll(".chist__card")].map((c) => c.getAttribute("aria-label"));
+    expect(titles).toEqual([
+      "Open conversation: Goose",
+      "Open conversation: Newest",
+      "Open conversation: Newer",
+      "Open conversation: Older",
+    ]);
+  });
 });

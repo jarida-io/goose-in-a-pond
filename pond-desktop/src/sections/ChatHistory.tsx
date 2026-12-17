@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { Bird, PenSquare, Search, Trash2 } from "lucide-react";
 import type { SessionSummary } from "../api/types";
 import {
-  cardWeight, relativeWhen, messageCountLabel, matchesQuery, matchesSurface, surfaceLabel, isGooseThread,
+  cardWeight, relativeWhen, messageCountLabel, matchesQuery, matchesSurface, surfaceLabel, gooseFirst,
+  isGooseThread,
   SURFACE_FILTERS, type SurfaceFilter,
 } from "./chatHistoryView";
 import "../styles/chat-history.css";
@@ -32,7 +33,7 @@ export function ChatHistory({ sessions, loading, onOpen, onNewChat, onDelete }: 
   const [surface, setSurface] = useState<SurfaceFilter>("all");
 
   const visible = useMemo(
-    () => sessions.filter((s) => matchesSurface(s, surface) && matchesQuery(s, query)),
+    () => gooseFirst(sessions.filter((s) => matchesSurface(s, surface) && matchesQuery(s, query))),
     [sessions, query, surface],
   );
 

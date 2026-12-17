@@ -340,5 +340,9 @@
   height: var(--tap-min);
 }
 .chist__filter[aria-pressed="true"] { border: 2px solid var(--color-text); color: var(--color-text); font-weight: var(--weight-bold); }
+/* Over the chip's own border, not a second ring around the chosen one. `!important` because
+   base.css's focus safety net sets `outline-offset: 2px !important` on every button; without it
+   this rule lost and the chosen chip showed two rings. */
+.chist__filter:focus-visible { outline-offset: -2px !important; }
 .chist__from { font-size: var(--text-xs); color: var(--color-text-secondary); }
 .chist__gooseIcon { margin-right: var(--space-1); vertical-align: -2px; }
