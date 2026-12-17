@@ -29,6 +29,9 @@ pub enum SelectionBasis {
     Scored,
     /// `tool_selection_mode = "minimal"`: the toolkit hatch only, no scoring.
     ModeMinimal,
+    /// Could not score, and the model's window cannot hold every group: the toolkit hatch only,
+    /// from which the model enables the groups it needs ([`fit_unscored_to_window`]).
+    SmallWindowHatch,
 }
 
 /// The outcome of selection for one session.
@@ -242,6 +245,35 @@ fn pick_groups(
     ToolSelection {
         groups: chosen,
         basis: SelectionBasis::Scored,
+    }
+}
+
+/// The smallest window that holds every group's schemas with room for a conversation. Every group
+/// plus the system prompt measured about 11,700 tokens on the Orin (2026-12-17), so a narrower
+/// window given every group has nothing left: LiteRT-LM's 8,192 overflowed before the first word,
+/// compacted, overflowed again, and the turn ended with no reply after minutes on the GPU.
+pub const ALL_GROUPS_NEED_WINDOW_TOKENS: usize = 16_384;
+
+/// An unscored selection (no embedder, or no measured floor) widens to every group, because a
+/// missing tool is a wrong answer and a surplus one is tokens. In a window narrower than
+/// [`ALL_GROUPS_NEED_WINDOW_TOKENS`] the surplus is the whole answer, so there the toolkit hatch
+/// is offered instead, and the model enables what it needs. Scored and chosen selections pass
+/// through unchanged.
+pub fn fit_unscored_to_window(
+    selection: ToolSelection,
+    permitted: &[String],
+    window_tokens: usize,
+) -> ToolSelection {
+    let unscored = matches!(
+        selection.basis,
+        SelectionBasis::NoEmbedder | SelectionBasis::Unmeasured
+    );
+    if !unscored || window_tokens >= ALL_GROUPS_NEED_WINDOW_TOKENS {
+        return selection;
+    }
+    ToolSelection {
+        groups: minimal_groups(permitted).groups,
+        basis: SelectionBasis::SmallWindowHatch,
     }
 }
 
@@ -1274,5 +1306,44 @@ mod tests {
                  the denial would match nothing"
             );
         }
+    }
+
+    #[test]
+    fn an_unscored_selection_in_a_small_window_offers_the_hatch_not_every_group() {
+        let permitted = vec![
+            TOOLKIT_EXTENSION.to_string(),
+            "giap-weather".to_string(),
+            "giap-device".to_string(),
+        ];
+        for basis in [SelectionBasis::NoEmbedder, SelectionBasis::Unmeasured] {
+            let widened = ToolSelection {
+                groups: permitted.clone(),
+                basis,
+            };
+            let fitted = fit_unscored_to_window(widened, &permitted, 8_192);
+            assert_eq!(fitted.groups, vec![TOOLKIT_EXTENSION.to_string()]);
+            assert_eq!(fitted.basis, SelectionBasis::SmallWindowHatch);
+        }
+    }
+
+    #[test]
+    fn a_window_that_holds_every_group_keeps_them_and_a_scored_selection_is_left_alone() {
+        let permitted = vec![TOOLKIT_EXTENSION.to_string(), "giap-weather".to_string()];
+        let widened = ToolSelection {
+            groups: permitted.clone(),
+            basis: SelectionBasis::NoEmbedder,
+        };
+        assert_eq!(
+            fit_unscored_to_window(widened.clone(), &permitted, ALL_GROUPS_NEED_WINDOW_TOKENS),
+            widened
+        );
+        let scored = ToolSelection {
+            groups: vec!["giap-weather".to_string()],
+            basis: SelectionBasis::Scored,
+        };
+        assert_eq!(
+            fit_unscored_to_window(scored.clone(), &permitted, 4_096),
+            scored
+        );
     }
 }
