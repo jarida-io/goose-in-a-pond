@@ -291,4 +291,5 @@ Be respectful, inclusive and professional. Harassment, discrimination or abuse i
 
 ## Questions
 
-Open an issue or write to [info@jarida.io](mailto:info@jarida.io).
+Ask in [Discussions](https://github.com/jarida-io/goose-in-a-pond/discussions/categories/q-a),
+open an issue for a bug, or write to [info@jarida.io](mailto:info@jarida.io).
