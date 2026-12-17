@@ -255,8 +255,8 @@ export const CATALOGUE: CatalogueCategory[] = [
           },
           {
             key: "picture_support_download_enabled",
-            label: "Allow picture support downloads",
-            description: "Allow downloading vision encoder files (mmproj) for vision-capable models on budgeted devices.",
+            label: "Let the model see pictures",
+            description: "On a Jetson, lets the chat model load its picture encoder, and download it if it is missing. Parcel checks at the door and showing Goose a photo need it. Off keeps about 1 GB more memory for the model's context.",
             control: { kind: "toggle" },
             consumer: "live",
           },
