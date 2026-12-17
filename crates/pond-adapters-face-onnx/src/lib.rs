@@ -706,7 +706,8 @@ impl FaceEmbeddingExtractor for OnnxFaceEmbeddingExtractor {
         .context("face inference task panicked")??;
 
         if embedding.is_none() {
-            warn!("face embedding rejected by quality gate");
+            // A normal outcome, not a fault: the gate that tripped logged its reason at info.
+            debug!("face embedding rejected by quality gate");
         }
         debug!(
             dims = embedding.as_ref().map(|e| e.len()).unwrap_or(0),

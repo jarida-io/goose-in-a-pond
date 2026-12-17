@@ -114,6 +114,9 @@ async fn identify_face(face_rec: &dyn FaceRecognition, jpeg: &[u8], camera: &str
             return FaceOutcome::default();
         }
     };
+    // No embedding means the frame failed the face model's quality gate (blur, glare, a blank
+    // frame) and was never compared with anyone: not a stranger, only not checked yet.
+    let compared = details.embedding.is_some();
     let ident = details.identification;
     let mut outcome = FaceOutcome {
         bbox: details.bbox,
@@ -130,6 +133,12 @@ async fn identify_face(face_rec: &dyn FaceRecognition, jpeg: &[u8], camera: &str
         outcome.detected = true;
         outcome.profile = ident.profile_id;
         outcome.confidence = ident.confidence;
+    } else if !compared && (outcome.bbox.is_some() || outcome.landmarks.is_some()) {
+        tracing::info!(
+            camera,
+            "a face was seen, but the frame was not sharp enough to check who it is"
+        );
+        outcome.detected = true;
     } else if outcome.bbox.is_some() || outcome.landmarks.is_some() || ident.confidence.is_some() {
         tracing::info!(
             camera,
@@ -1673,6 +1682,108 @@ mod tests {
         fn match_threshold(&self) -> f32 {
             0.7
         }
+    }
+
+    /// Answers every frame with the same diagnostics, as the SQLite recogniser does.
+    struct Diagnosed(pond_core::user_data::ports::face_recognition::FaceIdentificationDetails);
+
+    #[async_trait]
+    impl FaceRecognition for Diagnosed {
+        async fn register_face(
+            &self,
+            _profile_id: &str,
+            _image_bytes: &[u8],
+            _bbox: Option<BoundingBox>,
+        ) -> Result<pond_core::user_data::domain::face_recognition::FaceEmbedding> {
+            unimplemented!()
+        }
+
+        async fn identify_face(
+            &self,
+            _image_bytes: &[u8],
+            _bbox: Option<BoundingBox>,
+        ) -> Result<pond_core::user_data::domain::face_recognition::FaceIdentification> {
+            Ok(self.0.identification.clone())
+        }
+
+        async fn identify_with_diagnostics(
+            &self,
+            _image_bytes: &[u8],
+            _bbox: Option<BoundingBox>,
+        ) -> Result<pond_core::user_data::ports::face_recognition::FaceIdentificationDetails>
+        {
+            Ok(self.0.clone())
+        }
+
+        async fn list_embeddings(
+            &self,
+            _profile_id: &str,
+        ) -> Result<Vec<pond_core::user_data::domain::face_recognition::FaceEmbedding>> {
+            Ok(vec![])
+        }
+
+        async fn delete_embeddings(&self, _profile_id: &str) -> Result<u64> {
+            Ok(0)
+        }
+
+        async fn pairwise_similarities(
+            &self,
+        ) -> Result<Vec<pond_core::user_data::ports::face_recognition::PairwiseSimilarity>>
+        {
+            Ok(vec![])
+        }
+
+        fn match_threshold(&self) -> f32 {
+            0.7
+        }
+    }
+
+    fn seen_face(
+        embedding: Option<Vec<f32>>,
+        identification: pond_core::user_data::domain::face_recognition::FaceIdentification,
+    ) -> Diagnosed {
+        Diagnosed(
+            pond_core::user_data::ports::face_recognition::FaceIdentificationDetails {
+                identification,
+                landmarks: None,
+                embedding,
+                bbox: Some(BoundingBox {
+                    x: 120,
+                    y: 60,
+                    width: 80,
+                    height: 100,
+                }),
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn a_face_too_blurry_to_check_is_seen_but_not_a_stranger() {
+        use pond_core::user_data::domain::face_recognition::FaceIdentification;
+        let blurry = seen_face(None, FaceIdentification::no_face());
+        let outcome = identify_face(&blurry, b"jpeg", "camera-1").await;
+        assert!(outcome.detected, "a face was there");
+        assert!(
+            !outcome.unknown,
+            "it was never compared, so it is nobody's stranger"
+        );
+        assert!(outcome.profile.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_checked_face_that_matches_nobody_is_a_stranger() {
+        use pond_core::user_data::domain::face_recognition::FaceIdentification;
+        let stranger = seen_face(
+            Some(vec![0.1; 4]),
+            FaceIdentification {
+                identified: false,
+                profile_id: None,
+                confidence: Some(0.2),
+            },
+        );
+        let outcome = identify_face(&stranger, b"jpeg", "camera-1").await;
+        assert!(outcome.detected && outcome.unknown);
+        assert_eq!(outcome.confidence, Some(0.2));
     }
 
     /// No cooldown, so only the tracking can be what holds events back.
