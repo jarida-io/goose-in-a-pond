@@ -375,7 +375,7 @@ detect_runtime() {
   # claims, so never guess.
   D_PORT=""
   [ -f "$D_DATA_DIR/.runtime_api_port" ] && D_PORT="$(cat "$D_DATA_DIR/.runtime_api_port" 2>/dev/null | tr -d ' \n')"
-  D_PROCS="$(pgrep -f '[p]ond-server' 2>/dev/null | wc -l | tr -d ' ')"
+  D_PROCS="$(pond_server_pids | wc -w | tr -d ' ')"
   D_HEALTH="unknown"
   if [ -n "$D_PORT" ] && command -v curl >/dev/null 2>&1; then
     if curl -sf -m 2 -o /dev/null "http://127.0.0.1:$D_PORT/api/v1/health" 2>/dev/null; then D_HEALTH="200"
@@ -2276,9 +2276,17 @@ action_reclaim_disk() {
   note "target/release is never touched here: deleting it costs a full rebuild (~35 min on an Orin)"
 }
 
+# The processes that are pond-server itself, by process name: never a command line that only
+# mentions it. `pgrep -f pond-server` also matched `cargo build -p pond-server`, the compiler
+# building it, and an SSH shell whose command named it, so doctor reported three servers while a
+# build ran on the Orin (2026-12-17), and "stop stray processes" offered to kill the build.
+pond_server_pids() {
+  pgrep -x pond-server 2>/dev/null | tr '\n' ' '
+}
+
 action_kill_strays() {
   head1 "Stop stray processes"
-  local pids; pids="$(pgrep -f '[p]ond-server' 2>/dev/null | tr '\n' ' ')"
+  local pids; pids="$(pond_server_pids)"
   local dpids; dpids="$(pgrep -f '[G]oose In A Pond.app/Contents/MacOS' 2>/dev/null | tr '\n' ' ')"
   info "pond-server: ${pids:-none}"
   info "desktop app: ${dpids:-none}"
