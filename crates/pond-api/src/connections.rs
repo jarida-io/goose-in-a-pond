@@ -537,10 +537,29 @@ impl Btctl {
     }
 }
 
+/// The status and code for BlueZ's reason a pairing failed. A device that never answered timed
+/// out; one whose user declined refused; anything else failed. Told apart so the phone does not
+/// say a TV "turned the pairing down" when it only never answered.
+fn pair_failure(why: &str) -> (StatusCode, &'static str) {
+    if why.contains("AuthenticationTimeout") || why.contains("ConnectionAttemptFailed") {
+        (StatusCode::GATEWAY_TIMEOUT, "bluetooth_pairing_timed_out")
+    } else if why.contains("AuthenticationRejected") || why.contains("AuthenticationCanceled") {
+        (StatusCode::BAD_GATEWAY, "bluetooth_pairing_refused")
+    } else {
+        (StatusCode::BAD_GATEWAY, "bluetooth_pairing_failed")
+    }
+}
+
 /// Pair, trust and connect `addr` in one session: find it again if BlueZ dropped it after the
 /// scan (it forgets a discovered device soon after discovery stops), then wait for the pairing,
 /// which on a phone waits for the person to accept its prompt.
 async fn pair_in_one_session(addr: &str) -> Result<PairOutcome, Refusal> {
+    // A device paired before keeps its keys: pairing it again asks it to authenticate anew, which
+    // a TV or speaker that is not showing a prompt never answers (AuthenticationTimeout, Living
+    // Room TV, 2026-12-17). Connect is all that is wanted.
+    let already_paired = run_bluetoothctl(&["info", addr])
+        .await
+        .is_ok_and(|info| info.contains("Paired: yes"));
     let mut bt = Btctl::start()?;
     for command in [
         "power on",
@@ -571,26 +590,31 @@ async fn pair_in_one_session(addr: &str) -> Result<PairOutcome, Refusal> {
             ));
         }
     }
-    bt.send(&format!("pair {addr}")).await;
-    match bt
-        .wait_for(addr, BT_PAIR_SECS, |s| {
-            matches!(s, PairSignal::Paired | PairSignal::PairFailed(_))
-        })
-        .await
-    {
-        Some(PairSignal::Paired) => {}
-        Some(PairSignal::PairFailed(why)) => {
-            bt.finish().await;
-            tracing::warn!(address = %addr, why = %why, "Bluetooth pairing failed");
-            return Err(refuse(StatusCode::BAD_GATEWAY, "bluetooth_pairing_failed"));
-        }
-        _ => {
-            bt.finish().await;
-            tracing::warn!(address = %addr, "Bluetooth pairing was not answered in time");
-            return Err(refuse(
-                StatusCode::GATEWAY_TIMEOUT,
-                "bluetooth_pairing_timed_out",
-            ));
+    if already_paired {
+        tracing::info!(address = %addr, "Bluetooth device is paired already; connecting without pairing again");
+    } else {
+        bt.send(&format!("pair {addr}")).await;
+        match bt
+            .wait_for(addr, BT_PAIR_SECS, |s| {
+                matches!(s, PairSignal::Paired | PairSignal::PairFailed(_))
+            })
+            .await
+        {
+            Some(PairSignal::Paired) => {}
+            Some(PairSignal::PairFailed(why)) => {
+                bt.finish().await;
+                let (status, code) = pair_failure(&why);
+                tracing::warn!(address = %addr, why = %why, code, "Bluetooth pairing failed");
+                return Err(refuse(status, code));
+            }
+            _ => {
+                bt.finish().await;
+                tracing::warn!(address = %addr, "Bluetooth pairing was not answered in time");
+                return Err(refuse(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "bluetooth_pairing_timed_out",
+                ));
+            }
         }
     }
     bt.send("scan off").await;
@@ -1004,6 +1028,26 @@ pub(crate) async fn bluetooth_forget(
 #[cfg(test)]
 mod bluetooth_tests {
     use super::*;
+
+    #[test]
+    fn a_device_that_never_answers_timed_out_and_only_a_declined_one_refused() {
+        assert_eq!(
+            pair_failure("org.bluez.Error.AuthenticationTimeout"),
+            (StatusCode::GATEWAY_TIMEOUT, "bluetooth_pairing_timed_out")
+        );
+        assert_eq!(
+            pair_failure("org.bluez.Error.AuthenticationRejected"),
+            (StatusCode::BAD_GATEWAY, "bluetooth_pairing_refused")
+        );
+        assert_eq!(
+            pair_failure("org.bluez.Error.AuthenticationCanceled"),
+            (StatusCode::BAD_GATEWAY, "bluetooth_pairing_refused")
+        );
+        assert_eq!(
+            pair_failure("org.bluez.Error.Failed"),
+            (StatusCode::BAD_GATEWAY, "bluetooth_pairing_failed")
+        );
+    }
 
     const TV: &str = "Device 08:9B:27:28:4F:1C (public)\n\tName: Living Room TV\n\tAlias: Living Room TV\n\tClass: 0x002c0420\n\tPaired: no";
     const TV_BEFORE_ITS_NAME: &str = "Device 08:9B:27:28:4F:1C (public)\n\tAlias: 08-9B-27-28-4F-1C\n\tClass: 0x002c0420\n\tPaired: no";
