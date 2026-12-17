@@ -614,6 +614,16 @@ Contract and refusals: [pond administrator](architecture/pond-administrator.md#w
 | GET | /faces/debug/eval | token +onb | | FAR/FRR threshold sweep |
 | DELETE | /users/{profile_id}/biometrics | token +onb | | Forget a member's biometric data |
 
+### Presence from members' phones
+
+A member links their own phone so the pond knows when they are home (`docs/developer/bluetooth-audio.md`). The caller is the phone its token was issued to, and the member is whoever that device belongs to; nobody else can link or unlink it.
+
+| Method | Path | Auth | Also | Summary |
+|---|---|---|---|---|
+| GET | /presence/phone | token | | `{linked}`, and when linked `{bluetooth_name, bluetooth_address, home, last_seen, linked_at}` |
+| POST | /presence/phone | token | | `{device_name}`: link this phone to the paired Bluetooth device of that name. 409 `phone_not_paired`, `phone_name_ambiguous` or `device_has_no_member`; 503 `bluetooth_unavailable` |
+| DELETE | /presence/phone | token | | Unlink this phone |
+
 ### Mesh
 
 | Method | Path | Auth | Also | Summary |

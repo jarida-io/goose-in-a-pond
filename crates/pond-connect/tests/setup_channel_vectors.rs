@@ -163,9 +163,7 @@ fn vectors() -> Value {
         hex(&uuid_ad_structure(SERVICE_UUID)),
         "11072c36dd79234eb0996c4b38e0bd515b18"
     );
-    let advertisement = Advertisement {
-        pond_id: Discriminator::new(0x7f3a),
-    };
+    let advertisement = Advertisement::card(Discriminator::new(0x7f3a));
 
     json!({
         "description": "The BLE setup channel's advertisement, keys, sealing and framing \

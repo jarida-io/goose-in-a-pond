@@ -18,6 +18,7 @@ pub mod member_profile;
 pub mod memory;
 pub mod message_note;
 pub mod onboarding;
+pub mod phone_presence;
 pub mod profile;
 pub mod profile_interview;
 pub mod prompt_extra;

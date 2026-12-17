@@ -18,6 +18,7 @@ mod llm_memory_consolidator;
 mod my_goose_mind;
 use pond_server::tls_identity;
 mod model_download;
+mod music_duck;
 mod news_runner;
 mod node_path;
 mod onnx_gpu;
@@ -1687,6 +1688,10 @@ async fn run_server(
         // Paused for as long as the audio bus is held: every sound, a whole turn included.
         started.follow(pond_audio_out::bus().subscribe_held());
     }
+    // A phone playing music through the pond over Bluetooth is lowered while the pond speaks.
+    music_duck::spawn(pond_audio_out::bus().subscribe_held());
+    // Paired speakers and headsets stay connected, several at once, across drops and restarts.
+    pond_api::bluetooth_keeper::spawn();
 
     let tts: Option<Arc<dyn pond_core::models::ports::voice_output::VoiceOutput>> =
         match &kokoro_engine {
@@ -3139,6 +3144,8 @@ async fn run_server(
     // Created before the Matter runtime, which publishes sensor updates onto it.
     let event_bus: Arc<dyn pond_core::shared::ports::event_bus::EventBus> =
         Arc::new(InProcessEventBus::new());
+    // Members who linked their phone: arrived and departed, from whether it answers over Bluetooth.
+    pond_api::phone_presence::spawn(db.system.clone(), event_bus.clone());
 
     // Vision presence tracker: holds background inference chores while a person is in view.
     {

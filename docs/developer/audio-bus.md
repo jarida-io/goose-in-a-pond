@@ -29,6 +29,8 @@ the next `begin_utterance` releases a stale one, and a claim that waits a minute
 - `subscribe()`: a `watch` of `BusState`, who holds the bus and how many claims wait.
 - `subscribe_held()`: whether anything holds it. `Quiet::follow` keeps Spotify paused for as long as
   this is true, and each hold waits once for that pause (`Floor::settle`) before its first sound.
+  `music_duck` (pond-server) follows it too: music a phone plays through the pond over Bluetooth
+  drops to a quarter of its volume while the bus is held. See `docs/developer/bluetooth-audio.md`.
 - `kind="audio_bus"` trace lines for every hold, yield and release.
 
 ## The mic and speaker check
