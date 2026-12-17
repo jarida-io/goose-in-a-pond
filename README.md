@@ -401,6 +401,10 @@ first checked change in about ten minutes. Read the [Contributing Guide](./docs/
 5. Run `bash scripts/giap.sh check`: the checks CI runs, for what your branch changes.
 6. Open a pull request.
 
+Questions and ideas go in
+[Discussions](https://github.com/jarida-io/goose-in-a-pond/discussions): ask in Q&A, and share
+a tool you built from `templates/extensions/` in Show and tell.
+
 ---
 
 ## A friend of the AAIF
