@@ -91,6 +91,8 @@ import {
   type ProposalList,
   type SuggestionList,
   type SessionSummary,
+  type DashboardLink,
+  type DashboardLinkRequested,
   type MusicControlAction,
   type NowPlayingApiResponse,
   type Settings,
@@ -1700,6 +1702,18 @@ export class PondApiClient {
       session_id: sessionId,
       decision,
     });
+  }
+
+  // ── Linking this dashboard to its member ─────────────────
+
+  /** Whose this dashboard is, any link it waits on, and whom it may ask while it is nobody's. */
+  dashboardLink(): Promise<DashboardLink> {
+    return this.get<DashboardLink>("/api/v1/devices/self/link");
+  }
+
+  /** Ask to become `profileId`'s; that member approves on a phone of theirs. */
+  requestDashboardLink(profileId: string): Promise<DashboardLinkRequested> {
+    return this.post<DashboardLinkRequested>("/api/v1/devices/self/link", { profile_id: profileId });
   }
 
   // ── Sessions ──────────────────────────────────────────────
