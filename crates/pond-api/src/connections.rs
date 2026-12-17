@@ -373,7 +373,7 @@ fn forget_status(error: WifiForgetError) -> StatusCode {
     }
 }
 
-fn valid_mac(raw: &str) -> Option<String> {
+pub(crate) fn valid_mac(raw: &str) -> Option<String> {
     let mac = raw.trim().to_ascii_uppercase();
     let parts: Vec<&str> = mac.split(':').collect();
     if parts.len() == 6
@@ -634,7 +634,7 @@ async fn pair_in_one_session(addr: &str) -> Result<PairOutcome, Refusal> {
     Ok(outcome)
 }
 
-async fn run_bluetoothctl(args: &[&str]) -> Result<String, Refusal> {
+pub(crate) async fn run_bluetoothctl(args: &[&str]) -> Result<String, Refusal> {
     let out = tokio::process::Command::new("bluetoothctl")
         .args(args)
         .output()
@@ -970,6 +970,7 @@ pub(crate) async fn bluetooth_connect(
     require_changer(&state, principal, credential, &headers, "bluetooth_connect").await?;
     let addr = valid_mac(&body.address)
         .ok_or_else(|| refuse(StatusCode::UNPROCESSABLE_ENTITY, "invalid_address"))?;
+    crate::bluetooth_keeper::household_chose(&addr, true);
     match pair_in_one_session(&addr).await? {
         PairOutcome::Connected => Ok(Json(
             json!({ "connected": true, "paired": true, "address": addr }),
@@ -1004,6 +1005,7 @@ pub(crate) async fn bluetooth_disconnect(
     .await?;
     let addr = valid_mac(&body.address)
         .ok_or_else(|| refuse(StatusCode::UNPROCESSABLE_ENTITY, "invalid_address"))?;
+    crate::bluetooth_keeper::household_chose(&addr, false);
     let _ = run_bluetoothctl(&["disconnect", &addr]).await?;
     Ok(Json(json!({ "connected": false, "address": addr })))
 }
@@ -1021,6 +1023,7 @@ pub(crate) async fn bluetooth_forget(
     require_changer(&state, principal, credential, &headers, "bluetooth_forget").await?;
     let addr = valid_mac(&address)
         .ok_or_else(|| refuse(StatusCode::UNPROCESSABLE_ENTITY, "invalid_address"))?;
+    crate::bluetooth_keeper::household_chose(&addr, false);
     let _ = run_bluetoothctl(&["remove", &addr]).await?;
     Ok(Json(json!({ "removed": true, "address": addr })))
 }
