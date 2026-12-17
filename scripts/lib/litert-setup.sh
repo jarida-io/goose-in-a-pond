@@ -132,9 +132,18 @@ litert_build_mode() {
 # A native linux-arm64 build, on the Jetson, uses the flags the board's own builds have always
 # used and every Orin measurement was made with: no --config=linux_arm64 (-march=armv8-a, -O3,
 # YNNPACK), which would also recompile every target there, for hours, and no header parsing.
+# linux-arm64 leaves out the XNNPACK (ynnpack) kernels for SVE, SME, SME2 and FP8. The pin's
+# XNNPACK needs a newer clang for them than the clang 15 of JetPack 6 and of the Docker image
+# (arm_neon_sve_bridge.h, SME and FP8 intrinsics), so the build stopped there (2026-12-17). The
+# Orin's Cortex-A78 has none of those extensions; the dotprod, fp16, bf16 and i8mm kernels stay,
+# and XNNPACK picks among them by the CPU it finds.
+LITERT_LINUX_ARM64_FLAGS="--define=ynn_enable_arm64_sve=false --define=ynn_enable_arm64_sme=false --define=ynn_enable_arm64_sme2=false --define=ynn_enable_arm64_neonfp8=false --define=ynn_enable_arm64_neonfp8dot4=false"
+
 litert_bazel_flags() { # <platform> [mode]
   if [ "$1" = linux-arm64 ] && [ "${2:-$(litert_build_mode "$1")}" = native ]; then
-    printf -- '-c opt --define=litert_runtime_link_mode=dynamic --features=-parse_headers'
+    printf -- '-c opt --define=litert_runtime_link_mode=dynamic --features=-parse_headers %s' "$LITERT_LINUX_ARM64_FLAGS"
+  elif [ "$1" = linux-arm64 ]; then
+    printf -- '-c opt --config=%s --define=litert_runtime_link_mode=dynamic %s' "$(_litert_config "$1")" "$LITERT_LINUX_ARM64_FLAGS"
   else
     printf -- '-c opt --config=%s --define=litert_runtime_link_mode=dynamic' "$(_litert_config "$1")"
   fi
