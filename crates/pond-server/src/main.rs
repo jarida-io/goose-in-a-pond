@@ -7129,8 +7129,21 @@ async fn run_quiet_compaction(
                     }
                 }
             };
+            // The summary call runs as the pond's own background work. With no hold of its own it
+            // claimed the bus as a person's turn, the lane read that claim as someone coming back
+            // and cancelled this pass a few milliseconds in, and the next tick 15 s later did the
+            // same: on the Orin on 2026-12-17 a LiteRT conversation at 89% of its window was
+            // started and cancelled every 15 s for minutes, each cancelled call holding the GPU
+            // until a WebGPU WaitForCompletion timeout. A turn waits for the pass before it claims
+            // the model, and one that claims it anyway (a wake) still cuts a chore.
+            let compact = pond_core::models::domain::inference_bus::running_under(
+                pond_core::models::domain::inference_bus::InferenceHold::Lane(
+                    pond_core::models::domain::inference_bus::InferenceClaim::Chore,
+                ),
+                state.agent.compact_session(&session_id),
+            );
             let stopped = tokio::select! {
-                outcome = state.agent.compact_session(&session_id) => {
+                outcome = compact => {
                     // Whatever it found, so a pass that fails or finds nothing is not retried
                     // every quiet tick.
                     state.context_monitor.start_compaction_cooldown(&session_id);
