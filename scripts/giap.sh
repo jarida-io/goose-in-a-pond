@@ -29,6 +29,7 @@
 #   bash scripts/giap.sh models pairings --check # only compare it (exit 1 if the committed table is stale)
 #   bash scripts/giap.sh wifi-grant [remove|status]  # Linux: let the pond's user join Wi-Fi from the BLE setup channel (sudo)
 #   bash scripts/giap.sh time-sync [remove|status]  # Linux: named time servers before the NTP pool, so the clock is right soon after a boot (sudo)
+#   bash scripts/giap.sh radios [status|XX]      # Linux: Bluetooth audio (phones play through the pond, the pond through speakers) and the Wi-Fi country, XX or from the timezone (sudo)
 #   bash scripts/giap.sh data-encrypt [finish|unlock|undo|status]  # Linux: the pond's private data in a LUKS2 volume opened by the TPM, the admin card its recovery key (sudo)
 #   bash scripts/giap.sh admin-card [show|rotate]  # My Pond's admin card: make it and seal a recovery copy (sudo), print it again, or replace it
 #   bash scripts/giap.sh test-pond [on|off|status]  # mark this pond as a Jarida test Pond, whose debug switch shows household content in the logs, or a home Pond again
@@ -89,6 +90,8 @@ source "$HERE/lib/admin-card.sh"
 source "$HERE/lib/connect-setup.sh"
 # shellcheck source=lib/time-sync.sh
 source "$HERE/lib/time-sync.sh"
+# shellcheck source=lib/radio-setup.sh
+source "$HERE/lib/radio-setup.sh"
 # shellcheck source=lib/data-volume.sh
 source "$HERE/lib/data-volume.sh"
 # shellcheck source=lib/remote-access.sh
@@ -1034,6 +1037,12 @@ doctor() {
   # 20. Swap memory configuration: verify Linux swap is around the ~6 GB target.
   doctor_swap
 
+  # 21. Radios: Bluetooth audio and the Wi-Fi country. Warnings, each with its fix.
+  if [ "$D_OS" = "linux" ]; then
+    radio_doctor
+    DOC_WARN=$((DOC_WARN + RADIO_DOCTOR_WARN)); DOC_UNK=$((DOC_UNK + RADIO_DOCTOR_UNK))
+  fi
+
   printf '\n  %sVerdict: %s FAIL · %s WARN · %s UNKNOWN%s\n' \
     "$C_B" "$DOC_FAIL" "$DOC_WARN" "$DOC_UNK" "$C_RST"
   [ "$DOC_UNK" -gt 0 ] && note "UNKNOWN is never counted as OK — absence of evidence is not health"
@@ -1331,6 +1340,11 @@ action_install() {
     svc_ctl start; RESTART_SVC_AFTER=false; BUILD_STARTED_SVC=true
   fi
   detect_all
+  # Bluetooth audio and the Wi-Fi country, so speakers, phones and Wi-Fi scans work without a
+  # second step. A failure here is reported and leaves the install's own result alone.
+  if [ $rc -eq 0 ] && [ "$D_OS" = "linux" ]; then
+    action_radios || warn "radio setup did not finish; run: bash scripts/giap.sh radios"
+  fi
   if [ $rc -eq 0 ]; then
     ok "install finished — run the doctor (menu 1) to confirm the result"
   else
@@ -1377,6 +1391,25 @@ action_data_encrypt() { # $1 = "" | finish | unlock | undo | status
     status) dv_doctor "$D_DATA_DIR" ;;
     *)      bad "unknown data-encrypt action: $1 (finish, unlock, undo or status)"; return 2 ;;
   esac
+}
+
+# `giap.sh radios [status|XX]`: Bluetooth audio and the Wi-Fi country (scripts/lib/radio-setup.sh).
+# Asking for it is the consent; sudo asks for the password, and --dry-run prints every change.
+action_radios() { # $1 = "" | status | a two-letter country
+  head1 "Bluetooth audio and Wi-Fi country"
+  if [ "$D_OS" != "linux" ]; then
+    info "only a Linux pond needs it: macOS sets up its own radios"
+    return 0
+  fi
+  case "${1:-}" in
+    status) radio_doctor; return 0 ;;
+    ""|[A-Z][A-Z]) ;;
+    *) bad "unknown radios action: $1 (status, or a two-letter country such as KE)"; return 2 ;;
+  esac
+  local rc=0
+  radio_install_bluetooth || rc=1
+  radio_install_wifi_country "${1:-}" || rc=1
+  return "$rc"
 }
 
 # `giap.sh time-sync [remove|status]`, and menu item 19: the time servers systemd-timesyncd asks.
@@ -2603,6 +2636,7 @@ show_menu() {
   [ "$D_OS" = "linux" ] && say "  16) Wi-Fi BLE setup grant (NetworkManager polkit rule)"
   [ "$D_OS" = "linux" ] && say "  19) Clock after a power cut — named time servers for timesyncd (sudo)"
   say "  27) Admin card — view status, seal or rotate (My Pond)"
+  say "  33) Bluetooth audio and Wi-Fi country (sudo)"
   say ""
   say "  ${C_B}Desktop client${C_RST}"
   say "  31) Build the desktop app (macOS only)"
@@ -2650,6 +2684,7 @@ menu_loop() {
       25) action_serve_foreground; pause ;;
       26) if [ "$(agamemnon_unit_user)" = "$AGAMEMNON" ]; then action_service_account undo; else action_service_account; fi; pause ;;
       27) action_admin_card; pause ;;
+      33) action_radios; pause ;;
       31) action_build_desktop; pause ;;
       32) action_launch_gui; pause ;;
       40) action_logs; pause ;;
@@ -2672,7 +2707,7 @@ usage() {
 
 # ── entry ────────────────────────────────────────────────────────────────────
 # The first word is the command; only `litert` (a subcommand and a platform), `models`,
-# `onnxruntime`, `wifi-grant`, `time-sync`, `data-encrypt`, `admin-card`, `test-pond`,
+# `onnxruntime`, `wifi-grant`, `time-sync`, `radios`, `data-encrypt`, `admin-card`, `test-pond`,
 # `service-account` (a subcommand), `reliability` (a number of days) and `console` (a host) take
 # more.
 CMD=""; CMD_SUB=""; CMD_ARG=""; CONSOLE_ONCE=""
@@ -2699,7 +2734,7 @@ while [ $# -gt 0 ]; do
 done
 case "$CMD" in
   litert|kv|swap) ;;
-  ctx|context|n_ctx|models|wifi-grant|time-sync|data-encrypt|onnxruntime|console|admin-card|test-pond|service-account|reliability) if [ -n "$CMD_ARG" ]; then bad "unexpected argument: $CMD_ARG"; usage; exit 2; fi ;;
+  ctx|context|n_ctx|models|wifi-grant|time-sync|radios|data-encrypt|onnxruntime|console|admin-card|test-pond|service-account|reliability) if [ -n "$CMD_ARG" ]; then bad "unexpected argument: $CMD_ARG"; usage; exit 2; fi ;;
   *)      if [ -n "$CMD_SUB" ]; then bad "'$CMD' takes no arguments (got: $CMD_SUB)"; exit 2; fi ;;
 esac
 
@@ -2735,6 +2770,7 @@ case "$CMD" in
   models)    action_models "$CMD_SUB" ;;
   wifi-grant) action_wifi_grant "$CMD_SUB" ;;
   time-sync) action_time_sync "$CMD_SUB" ;;
+  radios)    action_radios "$CMD_SUB" ;;
   data-encrypt) action_data_encrypt "$CMD_SUB" ;;
   admin-card) action_admin_card "$CMD_SUB" ;;
   test-pond) action_test_pond "$CMD_SUB" ;;

@@ -4,6 +4,7 @@ mod about_me;
 mod agent_notes;
 mod anchors;
 pub mod audio_devices;
+pub mod bluetooth_keeper;
 mod browser;
 mod camera;
 mod captures;

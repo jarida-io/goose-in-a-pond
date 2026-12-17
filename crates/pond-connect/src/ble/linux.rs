@@ -501,7 +501,17 @@ async fn sync_advertising(live: &mut Live, wanted: Option<&Advertisement>) -> Re
         local_name = %wanted.local_name(),
         "advertising the setup channel"
     );
-    live.advertising = Some((*wanted, handle));
+    live.advertising = Some((wanted.clone(), handle));
+    // The adapter's own name is what a phone shows when it pairs over classic Bluetooth.
+    let name = wanted.local_name();
+    match live.adapter.set_alias(name.clone()).await {
+        Ok(()) => {
+            tracing::info!(kind = "bluetooth_name_set", name = %name, "the adapter takes the pond's name")
+        }
+        Err(error) => {
+            tracing::warn!(kind = "bluetooth_name_failed", name = %name, %error, "the adapter kept its old name")
+        }
+    }
     Ok(())
 }
 
@@ -649,9 +659,7 @@ mod tests {
 
     #[test]
     fn the_advertisement_is_the_uuid_and_the_name_and_nothing_else() {
-        let advertisement = Advertisement {
-            pond_id: Discriminator::new(0xc1cd),
-        };
+        let advertisement = Advertisement::card(Discriminator::new(0xc1cd));
         let le = le_advertisement(&advertisement);
         assert_eq!(le.advertisement_type, AdvertisementType::Peripheral);
         assert_eq!(
@@ -671,9 +679,7 @@ mod tests {
 
     #[test]
     fn the_id_fits_the_advertising_pdu_and_the_name_only_the_scan_response() {
-        let advertisement = Advertisement {
-            pond_id: Discriminator::new(0xffff),
-        };
+        let advertisement = Advertisement::card(Discriminator::new(0xffff));
         assert!(ADV_DATA_LEN <= LEGACY_PDU_LEN);
         let name = advertisement.local_name();
         assert!(
@@ -740,9 +746,7 @@ mod tests {
             matches!(&status, PeripheralStatus::Unavailable { reason } if !reason.is_empty()),
             "{status:?}"
         );
-        let advertisement = Advertisement {
-            pond_id: Discriminator::new(0x7f3a),
-        };
+        let advertisement = Advertisement::card(Discriminator::new(0x7f3a));
         assert!(matches!(
             peripheral.advertise(Some(advertisement)).await,
             Err(BleError::Unavailable(_))
@@ -755,9 +759,7 @@ mod tests {
     async fn an_unstarted_peripheral_is_off_and_refuses_to_advertise() {
         let peripheral = BluezPeripheral::new();
         assert_eq!(peripheral.status(), PeripheralStatus::Off);
-        let advertisement = Advertisement {
-            pond_id: Discriminator::new(0xc1cd),
-        };
+        let advertisement = Advertisement::card(Discriminator::new(0xc1cd));
         assert!(matches!(
             peripheral.advertise(Some(advertisement)).await,
             Err(BleError::Unavailable(_))
