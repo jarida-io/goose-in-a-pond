@@ -378,7 +378,7 @@ Digest = { "id", "title", "written_at", "intro": "two sentences",
 - `GET /me/news/stories/{id}` → StoryDetail
 - `GET /me/news/digests` → `{"digests":[{id,title,written_at}]}`; `GET /me/news/digests/{id}`
 - `GET /me/news/digests/{id}/listen` → `audio/wav` in the Pond's voice
-- `POST /me/news/digests/{id}/speak` → 202, read on the house speaker now
+- `POST /me/news/digests/{id}/speak` → 202, the whole digest read on the house speaker now (`speech::speaker_reading`)
 - `POST /me/news/refresh` → 202 `{"state":"writing"}`
 - `GET /me/news?interest={id}` → the same shape, only that interest's stories, newest first, up to
   30: the page for one interest
