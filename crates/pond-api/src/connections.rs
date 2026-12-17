@@ -387,6 +387,253 @@ fn valid_mac(raw: &str) -> Option<String> {
     }
 }
 
+/// How long pairing looks for a device that has dropped out of BlueZ's list since the scan.
+const BT_FIND_SECS: u64 = 15;
+/// How long pairing waits for its result: a phone shows a prompt the person has to accept.
+const BT_PAIR_SECS: u64 = 45;
+/// How long connecting waits.
+const BT_CONNECT_SECS: u64 = 20;
+
+/// What one line of an interactive `bluetoothctl` session says about pairing `addr`.
+#[derive(Debug, PartialEq, Eq)]
+enum PairSignal {
+    /// The device is in BlueZ's list again (discovered, or its details printed).
+    Present,
+    /// BlueZ has no such device now.
+    Absent,
+    Paired,
+    PairFailed(String),
+    Connected,
+    ConnectFailed(String),
+}
+
+/// Reads one output line. `bluetoothctl` colours its prompt and events when it thinks it has a
+/// terminal, so escape sequences and carriage returns are dropped first.
+fn pair_signal(raw: &str, addr: &str) -> Option<PairSignal> {
+    let mut line = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            for d in chars.by_ref() {
+                if d.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else if c != '\r' {
+            line.push(c);
+        }
+    }
+    let line = line.trim();
+    let failure = |prefix: &str| line.split(prefix).nth(1).map(|why| why.trim().to_string());
+    if line.contains("Pairing successful") {
+        Some(PairSignal::Paired)
+    } else if let Some(why) = failure("Failed to pair:") {
+        // Paired already is as good as paired.
+        if why.contains("AlreadyExists") {
+            Some(PairSignal::Paired)
+        } else {
+            Some(PairSignal::PairFailed(why))
+        }
+    } else if line.contains("Connection successful") {
+        Some(PairSignal::Connected)
+    } else if let Some(why) = failure("Failed to connect:") {
+        Some(PairSignal::ConnectFailed(why))
+    } else if line.contains(&format!("Device {addr} not available")) {
+        Some(PairSignal::Absent)
+    } else if line.contains(&format!("[NEW] Device {addr}"))
+        || line.contains(&format!("[CHG] Device {addr}"))
+        || line.starts_with(&format!("Device {addr} ("))
+    {
+        Some(PairSignal::Present)
+    } else {
+        None
+    }
+}
+
+enum PairOutcome {
+    Connected,
+    /// Paired, but the connection after it failed, for this reason.
+    PairedOnly(String),
+}
+
+/// One interactive `bluetoothctl`: the agent it registers lives only as long as its process, so
+/// pairing run as separate commands had none ("No agent is registered").
+struct Btctl {
+    child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    lines: tokio::sync::mpsc::UnboundedReceiver<String>,
+}
+
+impl Btctl {
+    fn start() -> Result<Self, Refusal> {
+        use tokio::io::AsyncBufReadExt;
+        let mut child = tokio::process::Command::new("bluetoothctl")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| {
+                tracing::warn!(error = %e, "bluetoothctl unavailable");
+                refuse(StatusCode::SERVICE_UNAVAILABLE, "bluetooth_unavailable")
+            })?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            return Err(refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "bluetooth_unavailable",
+            ));
+        };
+        let (tx, lines) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut out = tokio::io::BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = out.next_line().await {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            stdin,
+            lines,
+        })
+    }
+
+    async fn send(&mut self, command: &str) {
+        use tokio::io::AsyncWriteExt;
+        if let Err(e) = self
+            .stdin
+            .write_all(format!("{command}\n").as_bytes())
+            .await
+        {
+            tracing::warn!(error = %e, command, "could not write to bluetoothctl");
+        }
+    }
+
+    /// The first signal about `addr` that `wanted` accepts, within `secs`.
+    async fn wait_for(
+        &mut self,
+        addr: &str,
+        secs: u64,
+        wanted: impl Fn(&PairSignal) -> bool,
+    ) -> Option<PairSignal> {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
+        loop {
+            let line = tokio::time::timeout_at(deadline, self.lines.recv())
+                .await
+                .ok()??;
+            if let Some(signal) = pair_signal(&line, addr) {
+                if wanted(&signal) {
+                    return Some(signal);
+                }
+            }
+        }
+    }
+
+    async fn finish(mut self) {
+        self.send("scan off").await;
+        self.send("quit").await;
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), self.child.wait()).await;
+    }
+}
+
+/// The status and code for BlueZ's reason a pairing failed. A device that never answered timed
+/// out; one whose user declined refused; anything else failed. Told apart so the phone does not
+/// say a TV "turned the pairing down" when it only never answered.
+fn pair_failure(why: &str) -> (StatusCode, &'static str) {
+    if why.contains("AuthenticationTimeout") || why.contains("ConnectionAttemptFailed") {
+        (StatusCode::GATEWAY_TIMEOUT, "bluetooth_pairing_timed_out")
+    } else if why.contains("AuthenticationRejected") || why.contains("AuthenticationCanceled") {
+        (StatusCode::BAD_GATEWAY, "bluetooth_pairing_refused")
+    } else {
+        (StatusCode::BAD_GATEWAY, "bluetooth_pairing_failed")
+    }
+}
+
+/// Pair, trust and connect `addr` in one session: find it again if BlueZ dropped it after the
+/// scan (it forgets a discovered device soon after discovery stops), then wait for the pairing,
+/// which on a phone waits for the person to accept its prompt.
+async fn pair_in_one_session(addr: &str) -> Result<PairOutcome, Refusal> {
+    // A device paired before keeps its keys: pairing it again asks it to authenticate anew, which
+    // a TV or speaker that is not showing a prompt never answers (AuthenticationTimeout, Living
+    // Room TV, 2026-12-17). Connect is all that is wanted.
+    let already_paired = run_bluetoothctl(&["info", addr])
+        .await
+        .is_ok_and(|info| info.contains("Paired: yes"));
+    let mut bt = Btctl::start()?;
+    for command in [
+        "power on",
+        "agent NoInputNoOutput",
+        "default-agent",
+        "pairable on",
+    ] {
+        bt.send(command).await;
+    }
+    bt.send(&format!("info {addr}")).await;
+    let known = bt
+        .wait_for(addr, 3, |s| {
+            matches!(s, PairSignal::Present | PairSignal::Absent)
+        })
+        .await;
+    if known != Some(PairSignal::Present) {
+        bt.send("scan on").await;
+        if bt
+            .wait_for(addr, BT_FIND_SECS, |s| *s == PairSignal::Present)
+            .await
+            .is_none()
+        {
+            bt.finish().await;
+            tracing::warn!(address = %addr, "Bluetooth pairing: the device is no longer in range or visible");
+            return Err(refuse(
+                StatusCode::NOT_FOUND,
+                "bluetooth_device_not_visible",
+            ));
+        }
+    }
+    if already_paired {
+        tracing::info!(address = %addr, "Bluetooth device is paired already; connecting without pairing again");
+    } else {
+        bt.send(&format!("pair {addr}")).await;
+        match bt
+            .wait_for(addr, BT_PAIR_SECS, |s| {
+                matches!(s, PairSignal::Paired | PairSignal::PairFailed(_))
+            })
+            .await
+        {
+            Some(PairSignal::Paired) => {}
+            Some(PairSignal::PairFailed(why)) => {
+                bt.finish().await;
+                let (status, code) = pair_failure(&why);
+                tracing::warn!(address = %addr, why = %why, code, "Bluetooth pairing failed");
+                return Err(refuse(status, code));
+            }
+            _ => {
+                bt.finish().await;
+                tracing::warn!(address = %addr, "Bluetooth pairing was not answered in time");
+                return Err(refuse(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "bluetooth_pairing_timed_out",
+                ));
+            }
+        }
+    }
+    bt.send("scan off").await;
+    bt.send(&format!("trust {addr}")).await;
+    bt.send(&format!("connect {addr}")).await;
+    let outcome = match bt
+        .wait_for(addr, BT_CONNECT_SECS, |s| {
+            matches!(s, PairSignal::Connected | PairSignal::ConnectFailed(_))
+        })
+        .await
+    {
+        Some(PairSignal::Connected) => PairOutcome::Connected,
+        Some(PairSignal::ConnectFailed(why)) => PairOutcome::PairedOnly(why),
+        _ => PairOutcome::PairedOnly("no answer to connect".to_string()),
+    };
+    bt.finish().await;
+    Ok(outcome)
+}
+
 async fn run_bluetoothctl(args: &[&str]) -> Result<String, Refusal> {
     let out = tokio::process::Command::new("bluetoothctl")
         .args(args)
@@ -412,18 +659,44 @@ async fn bt_adapter_status() -> (bool, bool, bool) {
     (powered, discoverable, pairable)
 }
 
+/// How long a scan runs, in seconds. A classic Bluetooth inquiry takes about 10 s and BlueZ asks
+/// each device found for its name after that, so a shorter scan lists speakers and TVs by address
+/// ("Unnamed Speaker"): measured on the Orin on 2026-12-17, a TV named at 12 s was nameless at 4 s.
+const BT_SCAN_SECS: &str = "12";
+
+/// Whether a device is worth offering: a Bluetooth LE device on a rotating ("random") address that
+/// advertises no name and no device class is a phone, beacon or locator nobody can recognise or
+/// usefully pair from a list. One already paired or connected always stays.
+fn worth_listing(info: &str, has_name: bool, paired: bool, connected: bool) -> bool {
+    let rotating = info
+        .lines()
+        .next()
+        .is_some_and(|first| first.contains("(random)"));
+    let has_class = info.lines().any(|l| l.trim().starts_with("Class: "));
+    paired || connected || has_name || !rotating || has_class
+}
+
+/// Whether `name` is only `addr` written another way ("08-9B-27-28-4F-1C"), as BlueZ reports a
+/// device it has no name for. A real name is never one: "Living Room TV" holds no hex digit at all,
+/// and it once read as an address because only hex digits were compared.
 fn is_mac_like(name: &str, addr: &str) -> bool {
-    let norm_name: String = name
+    let name = name.trim();
+    if name.is_empty() {
+        return true;
+    }
+    if !name
         .chars()
-        .filter(|c| c.is_ascii_hexdigit())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    let norm_addr: String = addr
-        .chars()
-        .filter(|c| c.is_ascii_hexdigit())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    norm_name.is_empty() || norm_name == norm_addr
+        .all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '-' | '_' | ' '))
+    {
+        return false;
+    }
+    let digits = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_ascii_hexdigit())
+            .map(|c| c.to_ascii_lowercase())
+            .collect()
+    };
+    digits(name) == digits(addr)
 }
 
 fn infer_bt_type(info: &str, name: &str) -> &'static str {
@@ -565,9 +838,11 @@ async fn list_bt_devices() -> Result<Vec<Value>, Refusal> {
             let provisional_type = infer_bt_type(&info, &list_name);
             let (name, has_name) = bt_display_name(&addr, &list_name, &info, provisional_type);
             let device_type = infer_bt_type(&info, &name);
+            let listed = worth_listing(&info, has_name, paired, connected);
             (
                 idx,
                 has_name,
+                listed,
                 json!({
                     "address": addr,
                     "name": name,
@@ -581,11 +856,19 @@ async fn list_bt_devices() -> Result<Vec<Value>, Refusal> {
     }
 
     let mut indexed = Vec::new();
+    let mut unlisted = 0usize;
     while let Some(res) = set.join_next().await {
-        if let Ok(item) = res {
-            indexed.push(item);
+        match res {
+            Ok((idx, has_name, true, val)) => indexed.push((idx, has_name, val)),
+            Ok(_) => unlisted += 1,
+            Err(e) => tracing::warn!(error = %e, "a Bluetooth device lookup did not finish"),
         }
     }
+    tracing::info!(
+        listed = indexed.len(),
+        unlisted,
+        "Bluetooth devices listed; unnamed devices on rotating addresses left out"
+    );
     indexed.sort_by_key(|(idx, has_name, val)| {
         let connected = val["connected"].as_bool().unwrap_or(false);
         let paired = val["paired"].as_bool().unwrap_or(false);
@@ -618,7 +901,7 @@ pub(crate) async fn bluetooth_scan(
     let credential = credential.as_ref().map(|Extension(c)| c);
     require_changer(&state, principal, credential, &headers, "bluetooth_scan").await?;
     let _ = run_bluetoothctl(&["power", "on"]).await;
-    let _ = run_bluetoothctl(&["--timeout", "4", "scan", "on"]).await;
+    let _ = run_bluetoothctl(&["--timeout", BT_SCAN_SECS, "scan", "on"]).await;
     let ((powered, discoverable, pairable), devices) =
         tokio::join!(bt_adapter_status(), list_bt_devices());
     Ok(Json(json!({
@@ -687,23 +970,18 @@ pub(crate) async fn bluetooth_connect(
     require_changer(&state, principal, credential, &headers, "bluetooth_connect").await?;
     let addr = valid_mac(&body.address)
         .ok_or_else(|| refuse(StatusCode::UNPROCESSABLE_ENTITY, "invalid_address"))?;
-    let _ = run_bluetoothctl(&["power", "on"]).await;
-    let _ = run_bluetoothctl(&["agent", "NoInputNoOutput"]).await;
-    let _ = run_bluetoothctl(&["default-agent"]).await;
-    let _ = run_bluetoothctl(&["pairable", "on"]).await;
-    let _ = run_bluetoothctl(&["pair", &addr]).await;
-    let _ = run_bluetoothctl(&["trust", &addr]).await;
-    let out = run_bluetoothctl(&["connect", &addr])
-        .await
-        .unwrap_or_default();
-    let connected = out.contains("Connection successful")
-        || run_bluetoothctl(&["info", &addr])
-            .await
-            .is_ok_and(|info| info.contains("Connected: yes"));
-    if !connected {
-        return Err(refuse(StatusCode::BAD_GATEWAY, "bluetooth_connect_failed"));
+    match pair_in_one_session(&addr).await? {
+        PairOutcome::Connected => Ok(Json(
+            json!({ "connected": true, "paired": true, "address": addr }),
+        )),
+        // A phone pairs but offers the Pond no profile to connect: paired is what was asked for.
+        PairOutcome::PairedOnly(why) => {
+            tracing::info!(address = %addr, why = %why, "Bluetooth device paired; it offered no connection");
+            Ok(Json(
+                json!({ "connected": false, "paired": true, "address": addr }),
+            ))
+        }
     }
-    Ok(Json(json!({ "connected": true, "address": addr })))
 }
 
 /// `POST /api/v1/connections/bluetooth/disconnect`: disconnect a Bluetooth device.
@@ -745,4 +1023,141 @@ pub(crate) async fn bluetooth_forget(
         .ok_or_else(|| refuse(StatusCode::UNPROCESSABLE_ENTITY, "invalid_address"))?;
     let _ = run_bluetoothctl(&["remove", &addr]).await?;
     Ok(Json(json!({ "removed": true, "address": addr })))
+}
+
+#[cfg(test)]
+mod bluetooth_tests {
+    use super::*;
+
+    #[test]
+    fn a_device_that_never_answers_timed_out_and_only_a_declined_one_refused() {
+        assert_eq!(
+            pair_failure("org.bluez.Error.AuthenticationTimeout"),
+            (StatusCode::GATEWAY_TIMEOUT, "bluetooth_pairing_timed_out")
+        );
+        assert_eq!(
+            pair_failure("org.bluez.Error.AuthenticationRejected"),
+            (StatusCode::BAD_GATEWAY, "bluetooth_pairing_refused")
+        );
+        assert_eq!(
+            pair_failure("org.bluez.Error.AuthenticationCanceled"),
+            (StatusCode::BAD_GATEWAY, "bluetooth_pairing_refused")
+        );
+        assert_eq!(
+            pair_failure("org.bluez.Error.Failed"),
+            (StatusCode::BAD_GATEWAY, "bluetooth_pairing_failed")
+        );
+    }
+
+    const TV: &str = "Device 08:9B:27:28:4F:1C (public)\n\tName: Living Room TV\n\tAlias: Living Room TV\n\tClass: 0x002c0420\n\tPaired: no";
+    const TV_BEFORE_ITS_NAME: &str = "Device 08:9B:27:28:4F:1C (public)\n\tAlias: 08-9B-27-28-4F-1C\n\tClass: 0x002c0420\n\tPaired: no";
+    const BEACON: &str = "Device 51:77:F9:4C:35:E5 (random)\n\tAlias: 51-77-F9-4C-35-E5\n\tPaired: no\n\tLegacyPairing: no";
+
+    #[test]
+    fn a_named_device_is_listed_by_its_name() {
+        let (name, has_name) =
+            bt_display_name("08:9B:27:28:4F:1C", "08-9B-27-28-4F-1C", TV, "Speaker");
+        assert_eq!((name.as_str(), has_name), ("Living Room TV", true));
+        assert!(worth_listing(TV, has_name, false, false));
+    }
+
+    #[test]
+    fn only_the_address_written_another_way_counts_as_no_name() {
+        let addr = "08:9B:27:28:4F:1C";
+        assert!(is_mac_like("08-9B-27-28-4F-1C", addr));
+        assert!(is_mac_like("089b27284f1c", addr));
+        assert!(is_mac_like("  ", addr));
+        assert!(
+            !is_mac_like("Living Room TV", addr),
+            "a name with no hex digit is still a name"
+        );
+        assert!(!is_mac_like("JBL Flip 5", addr));
+        assert!(
+            !is_mac_like("BEEF CAFE", addr),
+            "hex letters that are not this address are a name"
+        );
+        assert!(!is_mac_like("4459863", addr));
+    }
+
+    #[test]
+    fn a_pairing_session_is_read_line_by_line() {
+        let a = "70:4E:E0:F4:2E:EC";
+        assert_eq!(
+            pair_signal("\u{1b}[0;94m[bluetooth]\u{1b}[0m# Pairing successful\r", a),
+            Some(PairSignal::Paired)
+        );
+        assert_eq!(
+            pair_signal("Failed to pair: org.bluez.Error.AuthenticationRejected", a),
+            Some(PairSignal::PairFailed(
+                "org.bluez.Error.AuthenticationRejected".into()
+            ))
+        );
+        assert_eq!(
+            pair_signal("Failed to pair: org.bluez.Error.AlreadyExists", a),
+            Some(PairSignal::Paired),
+            "already paired is paired"
+        );
+        assert_eq!(
+            pair_signal("[NEW] Device 70:4E:E0:F4:2E:EC Emmanuel's A57", a),
+            Some(PairSignal::Present)
+        );
+        assert_eq!(
+            pair_signal("Device 70:4E:E0:F4:2E:EC (public)", a),
+            Some(PairSignal::Present)
+        );
+        assert_eq!(
+            pair_signal("Device 70:4E:E0:F4:2E:EC not available", a),
+            Some(PairSignal::Absent)
+        );
+        assert_eq!(
+            pair_signal("Connection successful", a),
+            Some(PairSignal::Connected)
+        );
+        assert_eq!(
+            pair_signal("Failed to connect: org.bluez.Error.NotAvailable", a),
+            Some(PairSignal::ConnectFailed(
+                "org.bluez.Error.NotAvailable".into()
+            ))
+        );
+        assert_eq!(
+            pair_signal("[NEW] Device 08:9B:27:28:4F:1C Living Room TV", a),
+            None,
+            "another device"
+        );
+        assert_eq!(pair_signal("Agent registered", a), None);
+    }
+
+    #[test]
+    fn a_classic_device_still_waiting_for_its_name_stays_on_the_list() {
+        let (_, has_name) = bt_display_name(
+            "08:9B:27:28:4F:1C",
+            "08-9B-27-28-4F-1C",
+            TV_BEFORE_ITS_NAME,
+            "Speaker",
+        );
+        assert!(!has_name);
+        assert!(
+            worth_listing(TV_BEFORE_ITS_NAME, has_name, false, false),
+            "a public address with a class is a real device"
+        );
+    }
+
+    #[test]
+    fn an_unnamed_device_on_a_rotating_address_is_left_out_unless_it_is_ours() {
+        let (_, has_name) = bt_display_name(
+            "51:77:F9:4C:35:E5",
+            "51-77-F9-4C-35-E5",
+            BEACON,
+            "Accessory",
+        );
+        assert!(!worth_listing(BEACON, has_name, false, false));
+        assert!(
+            worth_listing(BEACON, has_name, true, false),
+            "a paired device always stays"
+        );
+        assert!(
+            worth_listing(BEACON, has_name, false, true),
+            "a connected device always stays"
+        );
+    }
 }
