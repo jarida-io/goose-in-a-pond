@@ -11,9 +11,8 @@ use crate::test_support::{test_pond, TestPond};
 
 const PIPE: usize = 1 << 20;
 
-const POND_7F3A: Advertisement = Advertisement {
-    pond_id: pond_core::network::domain::discriminator::Discriminator::new(0x7f3a),
-};
+const POND_7F3A: Advertisement =
+    Advertisement::card(pond_core::network::domain::discriminator::Discriminator::new(0x7f3a));
 
 /// The helper's end of one launch: it reads the pond's commands and plays CoreBluetooth back.
 struct FakeHelper {

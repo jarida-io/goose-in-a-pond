@@ -116,9 +116,7 @@ async fn main() {
     let pin = format!("sha256/{}=", "A".repeat(43));
     let handshake = SqliteHandshakeAdapter::new(db.system.clone(), Some(pin.clone()))
         .with_setup_claims(claims.clone());
-    let advertisement = Advertisement {
-        pond_id: MockSetupCodeStore::DISCRIMINATOR,
-    };
+    let advertisement = Advertisement::card(MockSetupCodeStore::DISCRIMINATOR);
     println!(
         "card {} uuid {} setup code {} offline={offline} allow_join={allow_join}",
         advertisement.local_name(),
@@ -154,7 +152,7 @@ async fn main() {
     let mut last = None;
     while tokio::time::Instant::now() < deadline {
         // Asked again each round, as the server's controller does after a failure.
-        let applied = peripheral.advertise(Some(advertisement)).await;
+        let applied = peripheral.advertise(Some(advertisement.clone())).await;
         let status = peripheral.status();
         let line = format!("{status:?} {applied:?}");
         if last.as_ref() != Some(&line) {
