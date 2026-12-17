@@ -39,7 +39,8 @@ describe("controls", () => {
       ["styles/context.css", /\.ctx__search:focus-within\s*\{[^}]*outline-offset:\s*-/],
       ["styles/sections.css", /\.secret-modal__choice-option:has\(input:focus-visible\)\s*\{[^}]*outline-offset:\s*-/],
       ["styles/settings-catalogue.css", /\.scat__radio:has\(input:focus-visible\)\s*\{[^}]*outline-offset:\s*-/],
-      ["styles/chat-history.css", /\.chist__filter:focus-visible\s*\{[^}]*outline-offset:\s*-/],
+      // A button: base.css's safety net is `!important`, so only an `!important` offset takes.
+      ["styles/chat-history.css", /\.chist__filter:focus-visible\s*\{[^}]*outline-offset:\s*-\d+px\s*!important/],
     ];
     for (const [file, rule] of rules) {
       expect(rule.test(stripComments(readFileSync(join(SRC, file), "utf8"))), `${file}: ${rule}`).toBe(true);

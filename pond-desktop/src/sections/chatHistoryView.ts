@@ -86,3 +86,8 @@ export function matchesSurface(session: SessionSummary, filter: SurfaceFilter): 
 export function isGooseThread(session: SessionSummary): boolean {
   return session.id.startsWith("goose-");
 }
+
+/** The Goose thread pinned first, however recently anything else moved; the rest keep their order. */
+export function gooseFirst(sessions: readonly SessionSummary[]): SessionSummary[] {
+  return [...sessions.filter(isGooseThread), ...sessions.filter((s) => !isGooseThread(s))];
+}
