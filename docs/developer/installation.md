@@ -45,16 +45,18 @@ The `Makefile` targets forward to these commands.
 | C compiler | `xcode-select --install` | `apt install build-essential` |
 | cmake, pkg-config | `brew install cmake pkg-config` | `apt install cmake pkg-config` |
 | ALSA, D-Bus, OpenSSL headers | not needed | `apt install libasound2-dev libdbus-1-dev libssl-dev` |
-| Go (`native/pondnet/go.mod`: 1.27.4) | [go.dev](https://go.dev/dl/) | [go.dev](https://go.dev/dl/) |
+| Go (`native/pondnet/go.mod`: 1.27.4) | `bash scripts/giap.sh go` | `bash scripts/giap.sh go` |
 | Node | `bash scripts/giap.sh node` | `bash scripts/giap.sh node` |
 
 `install.sh` installs cmake and pkg-config through Homebrew, and the Linux packages through apt,
 dnf or pacman. On a production or Jetson install it also checks for the LLVM tools (`clang`,
 `lld`, `llvm-ar` and friends).
 
-Go builds `pondnet`, the remote-access helper, beside `pond-server`. `giap.sh build` skips it
-with a warning when Go is missing (remote access then stays off); `install.sh` counts a failed
-helper build as a failed build.
+Go builds `pondnet`, the remote-access helper, beside `pond-server`. `giap.sh go` finds a Go at
+or above the pin, or downloads it into `~/.giap/go` after asking, and `giap.sh build` offers the
+same before it compiles; without one it skips the helper with a warning, and remote access stays
+off. `install.sh` builds the helper with the `go` on `PATH` (`giap.sh go` prints the line that
+puts a downloaded one there) and counts a failed helper build as a failed build.
 
 ### Node
 
