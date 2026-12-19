@@ -47,7 +47,6 @@ The `Makefile` targets forward to these commands.
 | ALSA, D-Bus, OpenSSL headers | not needed | `apt install libasound2-dev libdbus-1-dev libssl-dev` |
 | Go (`native/pondnet/go.mod`: 1.27.4) | [go.dev](https://go.dev/dl/) | [go.dev](https://go.dev/dl/) |
 | Node | `bash scripts/giap.sh node` | `bash scripts/giap.sh node` |
-| Read access to `jarida-io/llama-cpp-rs-giap` | see [CONTRIBUTING](../CONTRIBUTING.md#prerequisites) | same |
 
 `install.sh` installs cmake and pkg-config through Homebrew, and the Linux packages through apt,
 dnf or pacman. On a production or Jetson install it also checks for the LLVM tools (`clang`,
@@ -355,7 +354,7 @@ See [the Jetson dev routine](jetson-dev-routine.md) for the workflow and its tra
 | Symptom | Fix |
 |---|---|
 | `goose/Cargo.toml` not found | `git submodule update --init --recursive`, or `giap.sh` menu 3 |
-| `revision ... not found`, `failed to authenticate` fetching `llama-cpp-rs-giap` | a git credential that can read `jarida-io/llama-cpp-rs-giap` ([CONTRIBUTING](../CONTRIBUTING.md#prerequisites)) |
+| Cargo fails to fetch `llama-cpp-rs-giap` | the fork is public and needs no credential. Cargo fetches it with the git CLI, so `git ls-remote https://github.com/jarida-io/llama-cpp-rs-giap HEAD` reproduces the failure with git's own message |
 | `Unable to find libclang` (Jetson) | `sudo apt install libclang-dev clang` |
 | Whisper or llama.cpp build fails (macOS) | `brew install cmake`, then rebuild |
 | `ld: write() failed, errno=28` or another strange link error | the disk is full: `du -sh target`, then `rm -rf target/debug/incremental` or `giap.sh` menu 4 |

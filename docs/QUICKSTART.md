@@ -67,9 +67,8 @@ fork and open a pull request against `jarida-io/goose-in-a-pond` `main`.
 
 ## Working on Rust
 
-Every Rust build fetches a private repository, `jarida-io/llama-cpp-rs-giap`, so it needs read
-access to it; ask a maintainer. Without access, `giap.sh check rust` stops and says so. With
-access:
+Every Rust build fetches a public repository, `jarida-io/llama-cpp-rs-giap`, from GitHub, so it
+needs network access but no credential. `giap.sh check rust` stops early when it cannot reach it.
 
 ```bash
 git submodule update --init --recursive
@@ -80,8 +79,9 @@ bash scripts/giap.sh check rust    # fmt, clippy and the fast-crate tests, as CI
 The first Rust build compiles Goose and llama.cpp and takes a while; later ones are quick.
 `--full` also checks the production binary.
 
-CI does not run the Rust job on pull requests from forks, because they get no access to the
-private repository. A maintainer runs it by pushing your branch to `jarida-io/goose-in-a-pond`.
+CI does not run the Rust job on pull requests from forks: the job requires a repository secret,
+`CARGO_GITHUB_TOKEN`, that GitHub does not give fork pull requests. A maintainer runs it by
+pushing your branch to `jarida-io/goose-in-a-pond`.
 
 ## Finding something to work on
 

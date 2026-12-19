@@ -25,14 +25,12 @@ agents here.
 | C toolchain, cmake, pkg-config | any recent | whisper-rs and llama.cpp build from source |
 | Linux only | `libasound2-dev libdbus-1-dev libssl-dev` | ALSA (cpal) and BlueZ (`pond-connect`) |
 | `protoc` | any | only for `pond-adapters-lightning` (its Breez SDK compiles `.proto` files) |
-| Git credentials for `jarida-io` | read access to `jarida-io/llama-cpp-rs-giap` | see below |
 
-`llama-cpp-2` and `llama-cpp-sys-2` resolve to the private `jarida-io/llama-cpp-rs-giap` fork,
-and Cargo resolves the whole workspace graph even for a one-crate build. Any git credential that
-can read that repository works (`gh auth login`, a keychain entry, or an SSH key with a
-`url."git@github.com:".insteadOf` rewrite). `.cargo/config.toml` sets
-`net.git-fetch-with-cli = true` so Cargo uses git's credentials; without it Cargo's bundled
-libgit2 reports the pinned rev as `revision ... not found`.
+`llama-cpp-2` and `llama-cpp-sys-2` resolve to `jarida-io/llama-cpp-rs-giap`, a public fork
+pinned by full SHA in the root `Cargo.toml`. Cargo resolves the whole workspace graph even for a
+one-crate build, so the first build of anything fetches it from GitHub. No credential is needed.
+`.cargo/config.toml` sets `net.git-fetch-with-cli = true`, so Cargo fetches with the git CLI and
+follows your git configuration, such as a proxy or a URL rewrite.
 
 ### Clone and build
 
@@ -87,7 +85,8 @@ Compare the lock before and after; only the family you removed should move. Do n
 2. Write the test first ([testing guide](testing/tdd_guide.md)).
 3. Implement, then run the checks for what you touched (next section).
 4. Run `scripts/live-test.sh` for any change to a migration, a route, a handler or startup
-   wiring. CI runs it only when the diff touches those paths and the private-fork secret exists.
+   wiring. CI runs it only when the diff touches those paths and the repository has the
+   `CARGO_GITHUB_TOKEN` secret.
 5. Push and open a pull request against `main`.
 
 Test on the Jetson first. Push the branch to the device's `origin`, deploy it with
