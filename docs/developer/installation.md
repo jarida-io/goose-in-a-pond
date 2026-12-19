@@ -45,17 +45,19 @@ The `Makefile` targets forward to these commands.
 | C compiler | `xcode-select --install` | `apt install build-essential` |
 | cmake, pkg-config | `brew install cmake pkg-config` | `apt install cmake pkg-config` |
 | ALSA, D-Bus, OpenSSL headers | not needed | `apt install libasound2-dev libdbus-1-dev libssl-dev` |
-| Go (`native/pondnet/go.mod`: 1.27.4) | [go.dev](https://go.dev/dl/) | [go.dev](https://go.dev/dl/) |
+| Go (`native/pondnet/go.mod`: 1.27.4) | `bash scripts/giap.sh go` | `bash scripts/giap.sh go` |
 | Node | `bash scripts/giap.sh node` | `bash scripts/giap.sh node` |
-| Read access to `jarida-io/llama-cpp-rs-giap` | see [CONTRIBUTING](../CONTRIBUTING.md#prerequisites) | same |
 
 `install.sh` installs cmake and pkg-config through Homebrew, and the Linux packages through apt,
 dnf or pacman. On a production or Jetson install it also checks for the LLVM tools (`clang`,
 `lld`, `llvm-ar` and friends).
 
-Go builds `pondnet`, the remote-access helper, beside `pond-server`. `giap.sh build` skips it
-with a warning when Go is missing (remote access then stays off); `install.sh` counts a failed
-helper build as a failed build.
+Go builds `pondnet`, the remote-access helper, beside `pond-server`. `giap.sh go` finds a Go at
+or above the pin, or downloads it into `~/.giap/go` after asking, and records it; `giap.sh install`
+and `giap.sh build` offer the same before they compile. `install.sh` and
+`scripts/build-network-helper.sh` use that Go whether or not it is on `PATH`. Without one,
+`giap.sh build` and `install.sh` skip the helper with a warning and remote access stays off; a
+helper build that fails with a Go present counts as a failed build.
 
 ### Node
 
@@ -103,13 +105,16 @@ record is read only at start, so restart the pond after `giap.sh node`; the log 
 
 ## What `giap.sh install` does
 
-It runs `scripts/install.sh` and adds three guardrails that depend on host state:
+It runs `scripts/install.sh` and adds four guardrails that depend on host state:
 
 - **No second service unit.** `install.sh` writes a system unit; a Jetson set up by hand runs a
   user unit of the same name, and both means two servers each loading a model into one memory
   pool. `giap.sh` passes `--no-service` when a unit exists at either scope.
 - **Node too old for the web UI.** It offers to fix Node first; otherwise the server embeds
   whatever is already in `pond-desktop/dist`.
+- **No Go for the remote-access helper.** It offers to download one, as `giap.sh go` does, before
+  the long build rather than after it; otherwise `install.sh` skips the helper and remote access
+  stays off.
 - **Jetson with the service running.** It offers to stop the service for the build, because the
   release link is OOM-killed beside a resident model, and restarts it after.
 
@@ -147,13 +152,13 @@ Production:
 
 Its steps, in order:
 
-1. Pre-flight: `git`, `cargo`, `cc`.
+1. Pre-flight: `git`, `cargo`, `cc`, and a warning when there is no Go for `pondnet`.
 2. `git submodule update --init --recursive` if `goose/Cargo.toml` is missing.
 3. System packages (above).
 4. `cargo build -p pond-core -p pond-infra -p pond-api -p pond-server`: debug in dev mode,
    `--release` otherwise. A Jetson with CUDA adds
    `--features pond-adapters-local-inference/cuda,pond-adapters-whisper/cuda`. Then
-   `scripts/build-network-helper.sh` builds `pondnet`.
+   `scripts/build-network-helper.sh` builds `pondnet`; without a Go it is skipped with a warning.
 5. `pond-server setup --model <size>` (next section).
 6. The printed setup card (below).
 7. Unless `--minimal`: the LLM step, and a Piper voice file under `models/tts/` that the Kokoro
@@ -355,7 +360,7 @@ See [the Jetson dev routine](jetson-dev-routine.md) for the workflow and its tra
 | Symptom | Fix |
 |---|---|
 | `goose/Cargo.toml` not found | `git submodule update --init --recursive`, or `giap.sh` menu 3 |
-| `revision ... not found`, `failed to authenticate` fetching `llama-cpp-rs-giap` | a git credential that can read `jarida-io/llama-cpp-rs-giap` ([CONTRIBUTING](../CONTRIBUTING.md#prerequisites)) |
+| Cargo fails to fetch `llama-cpp-rs-giap` | the fork is public and needs no credential. Cargo fetches it with the git CLI, so `git ls-remote https://github.com/jarida-io/llama-cpp-rs-giap HEAD` reproduces the failure with git's own message |
 | `Unable to find libclang` (Jetson) | `sudo apt install libclang-dev clang` |
 | Whisper or llama.cpp build fails (macOS) | `brew install cmake`, then rebuild |
 | `ld: write() failed, errno=28` or another strange link error | the disk is full: `du -sh target`, then `rm -rf target/debug/incremental` or `giap.sh` menu 4 |

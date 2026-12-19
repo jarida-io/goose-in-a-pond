@@ -1291,6 +1291,15 @@ action_install() {
     fi
   fi
 
+  # install.sh builds the remote-access helper last, so a missing Go is offered before the long build.
+  if ! go_use_repo >/dev/null 2>&1; then
+    if go_ensure && go_use_repo >/dev/null 2>&1; then
+      detect_toolchain
+    elif [ "$DRY_RUN" != true ]; then
+      note "install.sh will skip the remote-access helper: remote access stays off until bash scripts/giap.sh go and a rebuild"
+    fi
+  fi
+
   # Guardrail 3: a Jetson release build with a model resident gets its linker
   # OOM-killed.
   if [ "$D_IS_JETSON" = true ] && [ "$D_SVC_ACTIVE" = "active" ]; then
@@ -1469,7 +1478,7 @@ action_build_server() {
       note_stop_intent update
       svc_ctl stop && RESTART_SVC_AFTER=true
     fi
-    info "This is the slow one — roughly 35 minutes from clean on an Orin Nano."
+    info "This is the slow one — about 50 minutes from clean on an Orin Nano."
   fi
   # The linker writes an 800 MB binary at the very end; on a full disk it dies with "signal 7 [Bus
   # error]", which reads like a toolchain fault, after the half hour the build took to get there.
@@ -2273,7 +2282,7 @@ action_reclaim_disk() {
   run rm -rf target/debug
   detect_resources; detect_binaries
   ok "reclaimed — ${D_DISK_FREE} GiB free"
-  note "target/release is never touched here: deleting it costs a full rebuild (~35 min on an Orin)"
+  note "target/release is never touched here: deleting it costs a full rebuild (about 50 minutes on an Orin)"
 }
 
 action_kill_strays() {
@@ -2410,7 +2419,7 @@ action_deploy() {
     confirm "Deploy anyway?" || return 1
   fi
   info "deploy.sh hard-resets the device to origin/$D_BRANCH, discarding device-side changes."
-  info "Expect roughly 35 minutes for a full CUDA build."
+  info "Expect about 50 minutes for a full CUDA build."
   confirm "Run scripts/jetson.sh deploy?" || return 1
   run bash scripts/jetson.sh deploy
 }
