@@ -225,7 +225,6 @@ It does not cover the macOS menu, TCC prompts, a real microphone, a real sidecar
 | `matter-server` | `npx vitest run` in `matter-server` |
 | `extensions/music` | `npm test` in `extensions/music`; tests that drive the real Music app need `GIAP_MUSIC_LIVE` |
 | Vision pairing generator | `python3 -m unittest discover -s scripts/models -p 'test_*.py'` |
-| CI credential helper | `python3 scripts/ci/test_git_askpass.py` |
 | `scripts/lib/*.sh` | `bash scripts/lib/<name>.test.sh` for `node-setup`, `jetson-remote`, `setup-code`, `connect-setup`, `litert-setup`, `model-pairings` |
 
 ## New port or adapter checklist
