@@ -49,7 +49,7 @@ Every tool the assistant can call is an MCP server.
 |---|---|
 | **Local models** | GGUF in process through llama.cpp by default, LiteRT-LM for `.litertlm` models, or an Ollama, llamafile or OpenAI-compatible server. The pond recommends models for its hardware and downloads them on first use |
 | **Voice in the room** | The server runs the voice loop on the pond's own microphone and speaker: a "hey goose" wake word, Silero for the end of speech, Whisper in process, Kokoro to speak. Saying the wake word again interrupts the reply |
-| **Tools** | GIAP's own MCP servers run in process as goose extensions: memory, schedules, weather, knowledge and web search, system, devices, sensors, vision and questions, with travel, context and orchestration off until switched on. A household can add any other MCP server |
+| **Tools** | GIAP's own MCP servers run in process as goose extensions: memory, schedules, weather, knowledge and web search, system, devices, sensors, vision, questions and personal context, with travel and orchestration off until switched on. A household can add any other MCP server |
 | **Memory and personal context** | Memories extracted from conversations in the background, a fact sheet per member, and a local vector index over personal context, attached to each turn |
 | **Devices** | Matter devices through a bundled matter.js controller; camera motion and face recognition as optional features |
 | **Schedules and rules** | Cron or one-shot routines that run an agent prompt or a webhook, and rules that fire on a sensor, camera or device event |
