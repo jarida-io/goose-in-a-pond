@@ -253,7 +253,7 @@ under the data directory, not to journald.
 ### 8. Jetson Orin Nano
 
 Deploy from your dev machine. The Jetson's Node is too old to build the UI, so the UI
-is built locally and synced, and the CUDA build runs on the device (~35 min from clean):
+is built locally and synced, and the CUDA build runs on the device (about 50 minutes from clean):
 
 ```bash
 bash scripts/giap.sh deploy      # wraps scripts/jetson.sh deploy with a safety check
