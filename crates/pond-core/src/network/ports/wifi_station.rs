@@ -36,10 +36,7 @@ pub trait WifiStation: Send + Sync {
     /// caller decides whether that is allowed; the station only does it.
     async fn forget(&self, ssid: &str) -> Result<(), WifiForgetError>;
 
-    /// Deletes every saved network (factory reset). Default refuses as `Unsupported`: no adapter
-    /// enumerates its saved networks today, so this needs a per-OS implementation before it can
-    /// do more than refuse.
-    async fn forget_all(&self) -> Result<(), WifiForgetError> {
-        Err(WifiForgetError::Unsupported)
-    }
+    /// Deletes every saved network (factory reset), which drops the link if the pond is on one.
+    /// No default: a wrapper that inherited a refusal would keep the Wi-Fi through every reset.
+    async fn forget_all(&self) -> Result<(), WifiForgetError>;
 }

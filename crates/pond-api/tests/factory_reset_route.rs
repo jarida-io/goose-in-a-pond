@@ -3,7 +3,7 @@
 //! pond-core covers the service's own sequencing.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -208,6 +208,25 @@ impl PersonalDataWipe for HeldWipe {
     }
 }
 
+/// An erase that notes when the saved networks are forgotten.
+#[derive(Default)]
+struct WatchedWifi {
+    forgotten: AtomicBool,
+    forgot: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl PersonalDataWipe for WatchedWifi {
+    async fn wipe(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn forget_networks(&self) -> anyhow::Result<()> {
+        self.forgotten.store(true, Ordering::SeqCst);
+        self.forgot.notify_one();
+        Ok(())
+    }
+}
+
 async fn get(pond: &Pond, path: &str) -> (StatusCode, Value) {
     let response = pond
         .router
@@ -297,6 +316,26 @@ async fn a_caller_that_hangs_up_does_not_stop_the_reset_halfway() {
         Some(OnboardingStep::Welcome),
         "the reset went on to reopen setup"
     );
+}
+
+#[tokio::test]
+async fn the_answer_goes_out_before_the_pond_forgets_its_wifi() {
+    let wifi = Arc::new(WatchedWifi::default());
+    let pond = pond_wiping(Some(wifi.clone())).await;
+    let progress = pond.state.factory_reset_progress.clone().unwrap();
+
+    let (status, body) = reset(&pond, &pond.main, false, POND_NAME).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["routines"].is_array(), "{body}");
+    assert!(
+        !wifi.forgotten.load(Ordering::SeqCst),
+        "a caller on the pond's Wi-Fi would lose this answer with the link"
+    );
+    assert!(!progress.running(), "setup is open while the Wi-Fi waits");
+    tokio::time::timeout(std::time::Duration::from_secs(10), wifi.forgot.notified())
+        .await
+        .expect("the saved networks are forgotten after the answer");
 }
 
 #[tokio::test]

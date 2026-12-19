@@ -898,7 +898,7 @@ factory_reset_unavailable`.
 | `erasing_data` | Every schedule is deleted with its runs, then the household's files, the engine's session store, stored secrets, `pond_logs.db`'s household tables, `pond_vectors.db`, and last `pond_system.db`, whose pairing lock goes back to a fresh install's: no main member, no recovery PIN |
 | `speaking_goodbye` | The pond says goodbye and re-arms its setup card |
 | `reopening_onboarding` | Onboarding restarts at `Welcome` |
-| `forgetting_wifi` | The host's Wi-Fi station is asked to forget its saved networks, best effort. Today the shared station refuses (`unsupported`, logged), so saved networks stay |
+| `forgetting_wifi` | Runs 2 s after the answer, so a caller on the pond's Wi-Fi still gets it; the status route reads `active: false` by then. Best effort: on Linux NetworkManager deletes every saved Wi-Fi profile and the pond leaves its network. macOS refuses (`not_permitted`), and a radio busy with a scan or join keeps them (`busy`); both are logged |
 
 The household's files are, under the data directory: `attachments/`, `snapshots/`, `memory/`,
 `audio/`, `report-images/`, `news-audio/`, `engine/data/prompt-cache/`,
@@ -909,7 +909,7 @@ TLS identity, the setup and admin cards, prompt templates and the pond's own log
 A table in `pond_system.db` or `pond_logs.db` with no rule in `db.rs` stops the reset before it
 erases anything.
 
-**Answers.** `200 {routines}` once every step has run. A failure in `erasing_data` or
+**Answers.** `200 {routines}` after `reopening_onboarding`. A failure in `erasing_data` or
 `reopening_onboarding` answers `500 {error: "factory_reset_failed", step, reason, routines}`: the
 reset stops there, schedules it paused and did not delete fire again, and Wi-Fi is kept. After a
 failed `erasing_data` onboarding is as it was and, since `pond_system.db` is erased last, the
@@ -917,9 +917,9 @@ pond's name is still there for the reset to run again; after a failed `reopening
 household is gone and `POST /onboard/reset` from the host reopens setup. Notifying, revoking, the
 goodbye and the Wi-Fi are best effort.
 
-The reset runs as its own task: a caller that disconnects does not stop it. While it runs, every
+The reset runs as its own task: a caller that disconnects does not stop it. Until it answers, every
 `/api/` request except the reset's own two routes and `GET /health` answers
-`503 {error: "pond_resetting"}`.
+`503 {error: "pond_resetting"}`; nothing is held back while the Wi-Fi is forgotten.
 
 ## Connections and setup card
 
