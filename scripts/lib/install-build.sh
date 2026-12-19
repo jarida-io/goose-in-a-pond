@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/lib/install-build.sh — Submodule init and cargo build
 #
-# Provides: init_submodules(), build_server()
+# Provides: init_submodules(), build_server(), build_network_helper()
 # Sourced by install.sh — not meant to be run directly.
 
 # ── Goose submodule ──────────────────────────────────────────────────────────
@@ -98,10 +98,28 @@ build_server() {
     fi
   fi
   if [ "$S_BUILD" = "ok" ]; then
-    if ! bash "$REPO_DIR/scripts/build-network-helper.sh" "$REPO_DIR/target/$BUILD_PROFILE"; then
-      error "Bundled networking helper build failed"
-      S_BUILD="failed"
-    fi
+    build_network_helper
   fi
 
+}
+
+# The remote-access helper, built with the Go `giap.sh go` found or downloaded, on PATH or not.
+# Without one the pond still runs with remote access off, as after `giap.sh build`.
+build_network_helper() {
+  local go_mod="$REPO_DIR/native/pondnet/go.mod" need
+  if ! go_use_repo "$go_mod" >/dev/null 2>&1; then
+    need="$(go_required_version "$go_mod")" || need="?"
+    warn "No Go $need or newer -- the remote-access helper (pondnet) was not built, so remote access stays off"
+    log "To add it: bash scripts/giap.sh go, then bash scripts/build-network-helper.sh target/$BUILD_PROFILE"
+    S_HELPER="missing"
+    return 0
+  fi
+  if bash "$REPO_DIR/scripts/build-network-helper.sh" "$REPO_DIR/target/$BUILD_PROFILE"; then
+    S_HELPER="ok"
+  else
+    error "Bundled networking helper build failed"
+    # shellcheck disable=SC2034  # read by print_summary in install-common.sh
+    S_HELPER="failed"
+    S_BUILD="failed"
+  fi
 }

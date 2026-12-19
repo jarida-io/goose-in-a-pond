@@ -1291,6 +1291,15 @@ action_install() {
     fi
   fi
 
+  # install.sh builds the remote-access helper last, so a missing Go is offered before the long build.
+  if ! go_use_repo >/dev/null 2>&1; then
+    if go_ensure && go_use_repo >/dev/null 2>&1; then
+      detect_toolchain
+    elif [ "$DRY_RUN" != true ]; then
+      note "install.sh will skip the remote-access helper: remote access stays off until bash scripts/giap.sh go and a rebuild"
+    fi
+  fi
+
   # Guardrail 3: a Jetson release build with a model resident gets its linker
   # OOM-killed.
   if [ "$D_IS_JETSON" = true ] && [ "$D_SVC_ACTIVE" = "active" ]; then
