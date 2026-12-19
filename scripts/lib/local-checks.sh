@@ -13,7 +13,7 @@
 # cannot drift from CI. Every area runs even after one fails; the exit status is 1 if any failed.
 
 LC_AREAS="rust desktop go shell matter music"
-LC_PRIVATE_FORK="https://github.com/jarida-io/llama-cpp-rs-giap"
+LC_LLAMA_FORK="https://github.com/jarida-io/llama-cpp-rs-giap"
 
 lc_usage() {
   sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -81,14 +81,15 @@ lc_need() {
 }
 
 lc_check_rust() {
-  local full="$1" ci="$LC_REPO/.github/workflows/ci.yml" clippy test
+  local full="$1" ci="$LC_REPO/.github/workflows/ci.yml" clippy test git_error
   lc_need cargo "Install Rust: https://rustup.rs" || return 1
   if [ "${DRY_RUN:-false}" != true ] \
-    && ! GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code "$LC_PRIVATE_FORK" HEAD >/dev/null 2>&1; then
+    && ! git_error="$({ GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code "$LC_LLAMA_FORK" HEAD >/dev/null; } 2>&1)"; then
+    [ -z "$git_error" ] || printf '%s\n' "$git_error" >&2
     printf '%s\n' \
-      "Rust needs read access to the private jarida-io/llama-cpp-rs-giap repository, and this" \
-      "machine's git cannot read it (docs/CONTRIBUTING.md, Prerequisites). Ask a maintainer for" \
-      "access, or work on the dashboard, which needs none: bash scripts/giap.sh check desktop" >&2
+      "Could not reach $LC_LLAMA_FORK, which every Rust build fetches." \
+      "It is public and needs no credential: check this machine's network, or git's proxy and URL" \
+      "rewrites. The dashboard needs no Rust: bash scripts/giap.sh check desktop" >&2
     return 1
   fi
   clippy="$(lc_ci_crates "$ci" "cargo clippy (fast crates)" | sed 's/^/-p /' | tr '\n' ' ')"
