@@ -87,4 +87,4 @@ pushing your branch to `jarida-io/goose-in-a-pond`.
 
 Issues labelled
 [good first issue](https://github.com/jarida-io/goose-in-a-pond/labels/good%20first%20issue)
-say how long they should take and whether they need the private repository.
+say how long they should take.
