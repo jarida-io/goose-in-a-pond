@@ -1,7 +1,8 @@
 //! Adapter for `PersonalDataWipe`: erases every household-personal store a factory reset must
 //! clear: the household's files, the engine's copy of its conversations, stored secrets, and the
 //! databases last, so any failure before them leaves the pond's name for the reset to run again.
-//! Saved Wi-Fi networks are forgotten on their own, once the reset has reopened onboarding.
+//! Saved Wi-Fi networks are forgotten on their own, once the reset has reopened onboarding and
+//! answered.
 
 use std::path::PathBuf;
 use std::sync::Arc;
