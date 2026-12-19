@@ -31,7 +31,8 @@ pub fn platform() -> Arc<dyn WifiStation> {
 }
 
 /// One radio operation at a time across every transport: a setup-channel join, an HTTPS join, a
-/// scan and a forget each answer `busy` while another runs. Reads pass straight through.
+/// scan and a forget, of one network or all, each answer `busy` while another runs. Reads pass
+/// straight through.
 pub struct SerialStation {
     inner: Arc<dyn WifiStation>,
     radio: tokio::sync::Mutex<()>,
@@ -85,6 +86,13 @@ impl WifiStation for SerialStation {
         };
         self.inner.forget(ssid).await
     }
+
+    async fn forget_all(&self) -> Result<(), WifiForgetError> {
+        let Ok(_radio) = self.radio.try_lock() else {
+            return Err(WifiForgetError::Busy);
+        };
+        self.inner.forget_all().await
+    }
 }
 
 #[cfg(any(test, feature = "test-mocks"))]
@@ -132,6 +140,9 @@ mod tests {
         async fn forget(&self, ssid: &str) -> Result<(), WifiForgetError> {
             self.inner.forget(ssid).await
         }
+        async fn forget_all(&self) -> Result<(), WifiForgetError> {
+            self.inner.forget_all().await
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -164,5 +175,34 @@ mod tests {
         assert_eq!(station.current().await.unwrap().ssid, "Home");
         assert_eq!(station.scan().await.unwrap().len(), 1);
         station.forget("Cafe").await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn forgetting_every_network_waits_for_the_radio_then_reaches_the_os_station() {
+        let held = Arc::new(Held {
+            inner: MockWifiStation::new()
+                .with_network(sample_network("Home", WifiSecurity::Wpa2, 70), None)
+                .with_saved("Cafe"),
+            release: Notify::new(),
+        });
+        let station = Arc::new(SerialStation::new(held.clone()));
+        let joining = tokio::spawn({
+            let station = station.clone();
+            async move { station.join("Home", None, false).await }
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+
+        assert_eq!(station.forget_all().await, Err(WifiForgetError::Busy));
+        assert_eq!(
+            held.inner.saved(),
+            ["Cafe"],
+            "a busy forget deletes nothing"
+        );
+
+        held.release.notify_one();
+        joining.await.unwrap().unwrap();
+        station.forget_all().await.unwrap();
+        assert_eq!(held.inner.forgotten(), ["Cafe", "Home"]);
+        assert_eq!(station.status().await.state, NetworkState::Disconnected);
     }
 }

@@ -48,6 +48,10 @@ impl WifiStation for UnsupportedWifiStation {
     async fn forget(&self, _ssid: &str) -> Result<(), WifiForgetError> {
         Err(WifiForgetError::Unsupported)
     }
+
+    async fn forget_all(&self) -> Result<(), WifiForgetError> {
+        Err(WifiForgetError::Unsupported)
+    }
 }
 
 #[cfg(test)]
@@ -71,6 +75,10 @@ mod tests {
         assert_eq!(station.current().await, None);
         assert_eq!(
             station.forget("Home").await,
+            Err(WifiForgetError::Unsupported)
+        );
+        assert_eq!(
+            station.forget_all().await,
             Err(WifiForgetError::Unsupported)
         );
         assert_eq!(

@@ -90,6 +90,13 @@ impl WifiStation for GuardedStation {
         }
         self.inner.forget(ssid).await
     }
+
+    async fn forget_all(&self) -> Result<(), WifiForgetError> {
+        if !self.allow_join {
+            return Err(WifiForgetError::NotPermitted);
+        }
+        self.inner.forget_all().await
+    }
 }
 
 #[tokio::main]
