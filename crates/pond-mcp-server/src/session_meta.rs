@@ -42,6 +42,9 @@ pub fn turn_scope(
         .or_else(|| children.scope_of(&session))
 }
 
+/// The pond session prefix of a schedule's run (`schedule_executors.rs`).
+const SCHEDULE_SESSION_PREFIX: &str = "sched-";
+
 /// The pond session of the live turn behind this call, e.g. `sched-...` for a scheduled run.
 pub fn turn_session(
     meta: &RequestMetaObject,
@@ -52,6 +55,14 @@ pub fn turn_session(
         .or_else(|| crate::installed_orchestrator_deps().map(|deps| deps.authorities()))
         .and_then(|turns| turns.authority_for_engine_session(&session))
         .map(|authority| authority.session_id().to_string())
+}
+
+/// Whether the live turn behind this call is a schedule's run, with nobody present.
+pub fn from_a_scheduled_run(
+    meta: &RequestMetaObject,
+    turns: Option<Arc<TurnAuthorityRegistry>>,
+) -> bool {
+    turn_session(meta, turns).is_some_and(|session| session.starts_with(SCHEDULE_SESSION_PREFIX))
 }
 
 /// Whose call this is: the scope a direct dispatch carried, else the turn's, else an unidentified

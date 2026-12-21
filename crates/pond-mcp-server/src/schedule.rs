@@ -7,6 +7,7 @@ use pond_core::security::ports::draft_authority::DraftAuthority;
 use pond_core::shared::domain::when_repeats::{
     cron_in_words, looks_like_cron, repeat_from_words, six_field_cron, RepeatUnclear,
 };
+use pond_core::shared::services::turn_authority::TurnAuthorityRegistry;
 use pond_core::user_data::domain::message_note::Receipt;
 use pond_core::user_data::domain::schedule::{
     routine_summary, Schedule, SensorTriggerSpec, TaskKind, TriggerSourceKind, CRON_ONCE,
@@ -247,6 +248,10 @@ fn status_label(schedule: &Schedule) -> &'static str {
 const COULD_NOT_SAVE: &str = "The Pond could not save it. Ask again in a moment.";
 const HOW_OFTEN_UNCLEAR: &str = "I could not tell how often it should run.";
 
+/// Said when a schedule's run tries to start a schedule, which would set itself off again.
+const A_RUN_STARTS_NO_SCHEDULE: &str = "Nothing was started: this is a schedule's run, and a run \
+     that starts a schedule sets it off again. To remind someone, just say the reminder.";
+
 fn said(text: impl Into<String>) -> Result<CallToolResult, ErrorData> {
     Ok(CallToolResult::success(vec![ContentBlock::text(
         text.into(),
@@ -261,6 +266,8 @@ pub struct ScheduleMcpServer {
     settings_repo: Arc<dyn SettingsRepository + Send + Sync>,
     /// Who is speaking, for a reminder that is theirs alone.
     authority: Dep<dyn DraftAuthority>,
+    /// Live turns by engine session; `None` reads the registry installed with the orchestrator.
+    turns: Option<Arc<TurnAuthorityRegistry>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -468,6 +475,7 @@ impl ScheduleMcpServer {
             scheduler,
             settings_repo,
             authority: Dep::Installed(crate::speaker_authority),
+            turns: None,
             // `todo_tools.rs` and `plan_tools.rs` hold the other routers.
             tool_router: Self::tool_router() + Self::todo_tool_router() + Self::plan_tool_router(),
         }
@@ -861,12 +869,15 @@ schedule, pass its name as `id` with only the fields that change.")]
         ctx: RequestContext<RoleServer>,
         params: Parameters<ScheduleActionParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let action = params
-            .0
-            .action
-            .trim()
-            .to_ascii_lowercase()
-            .replace(' ', "_");
+        self.action_result(&ctx.meta, params.0).await
+    }
+
+    async fn action_result(
+        &self,
+        meta: &RequestMetaObject,
+        params: ScheduleActionParams,
+    ) -> Result<CallToolResult, ErrorData> {
+        let action = params.action.trim().to_ascii_lowercase().replace(' ', "_");
         let past = match action.as_str() {
             "delete" | "remove" | "cancel" => "deleted",
             "pause" | "stop" => "paused",
@@ -880,11 +891,16 @@ schedule, pass its name as `id` with only the fields that change.")]
                 ))
             }
         };
-        let schedule = match self.find(&params.0.id).await {
+        if past == "started now"
+            && crate::session_meta::from_a_scheduled_run(meta, self.turns.clone())
+        {
+            return said(A_RUN_STARTS_NO_SCHEDULE);
+        }
+        let schedule = match self.find(&params.id).await {
             Ok(schedule) => schedule,
             Err(why) => return said(format!("Nothing was {past}. {why}")),
         };
-        if let Err(refusal) = self.may_change(&ctx.meta, &schedule).await {
+        if let Err(refusal) = self.may_change(meta, &schedule).await {
             return Ok(refusal);
         }
         let id = schedule.id.as_str();
@@ -1325,9 +1341,9 @@ mod private_reminder_tests {
     use pond_core::user_data::ports::schedule_execution::ScheduleExecutor;
     use std::sync::Mutex;
 
-    /// Stores what it is given; nothing fires.
+    /// Stores what it is given, and the ids asked to run now; nothing fires.
     #[derive(Default)]
-    struct Stored(Mutex<Vec<Schedule>>);
+    struct Stored(Mutex<Vec<Schedule>>, Mutex<Vec<String>>);
 
     #[async_trait::async_trait]
     impl SchedulerPort for Stored {
@@ -1362,8 +1378,9 @@ mod private_reminder_tests {
         async fn resume_task(&self, _: &str) -> anyhow::Result<()> {
             anyhow::bail!("not used")
         }
-        async fn run_now(&self, _: &str) -> anyhow::Result<()> {
-            anyhow::bail!("not used")
+        async fn run_now(&self, id: &str) -> anyhow::Result<()> {
+            self.1.lock().unwrap().push(id.to_string());
+            Ok(())
         }
         async fn update_task(
             &self,
@@ -1525,5 +1542,53 @@ mod private_reminder_tests {
                 prompt: "Take the evening tablets".into()
             }
         );
+    }
+
+    /// The household's timer, and the server seeing `meta()`'s turn as one in `pond_session`.
+    async fn run_from(pond_session: &str, scope: ProfileScope) -> (CallToolResult, Arc<Stored>) {
+        use pond_core::shared::domain::orchestration::DelegationAuthority;
+        let (server, stored) = server(Some(ProfileScope::Owner("grace".into())));
+        server.timer_result(&meta(), timer(false)).await.unwrap();
+        let id = stored.0.lock().unwrap()[0].id.clone();
+        let turns = Arc::new(TurnAuthorityRegistry::new());
+        let _lease = turns.publish(
+            "engine-1",
+            DelegationAuthority::for_turn(pond_session, scope, ["giap-schedule__schedule_action"]),
+            Default::default(),
+        );
+        let server = ScheduleMcpServer {
+            turns: Some(turns.clone()),
+            ..server
+        };
+        let reply = server
+            .action_result(
+                &meta(),
+                ScheduleActionParams {
+                    id,
+                    action: "run_now".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        (reply, stored)
+    }
+
+    #[tokio::test]
+    async fn a_schedules_run_cannot_start_a_schedule_and_so_itself_again() {
+        let (reply, stored) = run_from("sched-standup-1797832363", ProfileScope::Guest).await;
+        assert!(
+            text(&reply).contains("Nothing was started"),
+            "{}",
+            text(&reply)
+        );
+        assert!(stored.1.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_person_still_runs_a_schedule_now() {
+        let (reply, stored) = run_from("chat-1", ProfileScope::Owner("grace".into())).await;
+        assert!(text(&reply).contains("started now"), "{}", text(&reply));
+        assert_eq!(stored.1.lock().unwrap().len(), 1);
     }
 }
