@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { ComponentType } from "react";
 import { HubDrawer, type DrawerNav } from "./HubDrawer";
 import { ShellBar } from "./ShellBar";
+import { NotificationsPopover } from "./NotificationsPopover";
 import { useAppState, useAppDispatch } from "../state/useAppContext";
 import type { GuiSection } from "../desktopState";
 import type { ScheduleRunNotification } from "../api/types";
@@ -121,6 +122,8 @@ function writeStoredRoute(route: string): void {
 export function Hub() {
   const [route, setRoute] = useState<string>(readStoredRoute);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
+  const closeBell = useCallback(() => setBellOpen(false), []);
   const appState = useAppState();
   const dispatch = useAppDispatch();
 
@@ -185,8 +188,20 @@ export function Hub() {
     <div className="ghub ghub--stacked">
       <ShellBar
         onMenu={() => setMenuOpen(true)}
-        onBell={() => go("notifications")}
+        onBell={() => setBellOpen((o) => !o)}
         unread={centreUnreadCount(appState.scheduleRuns, appState.householdNotices)}
+        bellOpen={bellOpen}
+        renderBellPanel={(bell) => (
+          <NotificationsPopover
+            anchorRef={bell}
+            onClose={closeBell}
+            go={openFromNotification}
+            onSeeAll={() => {
+              closeBell();
+              go("notifications");
+            }}
+          />
+        )}
       />
       <main className="ghub__main" key={route}>
         {renderView()}

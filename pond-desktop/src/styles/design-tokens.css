@@ -212,6 +212,8 @@
   --row-height-md:     44px;
   --row-height-lg:     52px;
   --content-max-width: 760px;
+  /* A page's column in the classic shell: fluid below this, centred above it. */
+  --page-max-width:    1120px;
 
   /* ── Spacing — 8pt grid ─────────────────────────────────── */
   --space-1:   4px;

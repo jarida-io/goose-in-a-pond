@@ -1,0 +1,253 @@
+/* ════════════════════════════════════════════════════════════
+   NOTIFICATIONS POPOVER — the bell's panel, anchored under the shell bar
+   Rows reuse .ncard / .nfeed__* from views/notifications.css.
+   ════════════════════════════════════════════════════════════ */
+
+.shellbar__bell {
+  position: relative;
+}
+
+/* Right-hand slot: Home portals its clock, weather and avatar here, level with the menu and bell. */
+.shellbar__end {
+  margin-left: auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+/* A content surface, so it wears the ink edge and the hard offset (DESIGN.md §3). */
+.npop {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 0;
+  z-index: 40;
+  width: 420px;
+  max-width: calc(100vw - 32px);
+  max-height: min(640px, calc(100vh - 96px));
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface);
+  border: 2px solid var(--color-text);
+  border-radius: 18px;
+  box-shadow: 4px 4px 0 var(--border-ink);
+  overflow: hidden;
+  outline: none;
+  animation: npop-in 0.16s var(--ink-ease, ease-out);
+}
+
+@keyframes npop-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.npop__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 16px 10px 18px;
+}
+
+.npop__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.npop__sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--mut);
+}
+
+.npop__tools {
+  display: flex;
+  gap: 4px;
+}
+
+/* Chrome stays on a hairline: no ink edge on the tools. */
+.npop__tool {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+  position: relative;
+}
+
+/* 44px to touch, 36px to see, vertically only (DESIGN.md §3). */
+.npop__tool::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+.npop__tool:hover:not(:disabled) {
+  background: var(--pp-50);
+  border-color: var(--line);
+}
+
+.npop__tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.npop__tool:focus-visible,
+.npop__tab:focus-visible,
+.npop__see-all:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--pp));
+  outline-offset: 1px;
+}
+
+/* Selected is elevation, not hue: the chosen tab rises onto the surface. */
+.npop__tabs {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  margin: 0 16px 10px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--tile-bg);
+}
+
+.npop__tab {
+  flex: 1;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--mut);
+  cursor: pointer;
+  position: relative;
+  z-index: 1;
+  transition: color 0.2s ease;
+}
+
+.npop__tab::after {
+  content: "";
+  position: absolute;
+  inset: -6px 0;
+}
+
+.npop__tab[aria-selected="true"] {
+  color: var(--ink);
+}
+
+/* The raised plate behind the chosen tab, one element sliding between the two: half the track
+   wide, less the 4px gap, inside the track's 3px padding. */
+.npop__thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 5px);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--color-surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent);
+  transition: transform 0.32s cubic-bezier(0.34, 1.32, 0.5, 1);
+  pointer-events: none;
+}
+.npop__thumb[data-at="all"] {
+  transform: translateX(calc(100% + 4px));
+}
+
+.npop__tab-count {
+  font: 700 11px/1 "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.npop__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 12px 4px;
+}
+
+.npop__body .nfeed__group {
+  margin-bottom: 12px;
+}
+
+.npop__empty {
+  padding: 36px 16px;
+}
+
+.npop__foot {
+  border-top: 1px solid var(--line);
+  padding: 6px 10px;
+  display: flex;
+  justify-content: center;
+}
+
+.npop__see-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--pp);
+  cursor: pointer;
+}
+
+.npop__see-all:hover {
+  background: var(--pp-50);
+}
+
+/* The rows are narrower here: time and action drop under the text, as on a narrow page. */
+.npop .ncard {
+  grid-template-columns: 8px 32px minmax(0, 1fr);
+}
+.npop .ncard__icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+.npop .ncard__right {
+  grid-column: 3;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 6px;
+}
+.npop .ncard + .ncard::before {
+  left: 64px;
+}
+
+@media (max-width: 480px) {
+  .npop {
+    position: fixed;
+    top: 64px;
+    left: 16px;
+    right: 16px;
+    width: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .npop { animation: none; }
+  .npop__thumb,
+  .npop__tab { transition: none; }
+}

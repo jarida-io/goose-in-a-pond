@@ -12,7 +12,18 @@ export async function openDrawer(page: Page): Promise<Locator> {
   await expect(page.locator('[role="dialog"][aria-label="Menu"]')).toBeVisible({
     timeout: 10_000,
   });
+  await drawerSettled(page);
   return page.getByRole("navigation", { name: "Go to" });
+}
+
+/** Waits out the drawer's grow-in: until it ends, the panel is scaled and every measurement is too. */
+export async function drawerSettled(page: Page): Promise<void> {
+  await page.waitForFunction(() => {
+    const d = document.querySelector(".hdrawer");
+    if (!d) return false;
+    const t = getComputedStyle(d).transform;
+    return t === "none" || t === "matrix(1, 0, 0, 1, 0, 0)";
+  });
 }
 
 /** Open the drawer, expand the group holding `label` if it has one, and click it. */
