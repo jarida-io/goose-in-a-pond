@@ -57,6 +57,10 @@ fn build_args(cfg: &CaptureConfig) -> Result<Vec<String>> {
         args.extend(["-rtsp_transport".into(), "tcp".into()]);
     } else if input.starts_with("/dev/") {
         args.extend(["-f".into(), "v4l2".into()]);
+    } else if !input.contains("://") {
+        // A recorded clip read as a camera plays at its own speed, or a parcel's wait and a
+        // person's stay would pass in a fraction of their real time.
+        args.push("-re".into());
     }
     args.extend(["-i".into(), input.to_string()]);
     args.extend([
@@ -165,6 +169,21 @@ mod tests {
         assert!(joined.contains("-i rtsp://cam.local/stream"));
         assert!(joined.contains("fps=2,scale=640:360"));
         assert!(joined.ends_with("-f rawvideo -"));
+    }
+
+    #[test]
+    fn a_recorded_clip_plays_at_its_own_speed_and_a_camera_does_not() {
+        let args = |input: &str| {
+            build_args(&CaptureConfig {
+                input: input.into(),
+                ..CaptureConfig::default()
+            })
+            .unwrap()
+            .join(" ")
+        };
+        assert!(args("clips/doorstep-parcel.mp4").contains("-re -i clips/doorstep-parcel.mp4"));
+        assert!(!args("rtsp://cam.local/stream").contains("-re"));
+        assert!(!args("/dev/video0").contains("-re"));
     }
 
     #[test]

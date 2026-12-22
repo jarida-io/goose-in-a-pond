@@ -4521,6 +4521,16 @@ async fn run_server(
             None
         };
 
+        // One model for parcel checks and their warm-up. The warm-up loads the picture encoder
+        // while the board still has room, only when cameras may be watched at all.
+        let picture_model: Arc<dyn pond_server::engine_runner::EngineModel> = Arc::new(
+            pond_server::engine_runner::ProviderModel::new(llm_provider.clone()),
+        );
+        if settings.vision_enabled && settings.cameras_enabled {
+            tokio::spawn(pond_server::parcel_judge::warm_picture_model(
+                picture_model.clone(),
+            ));
+        }
         let supervisor = pond_adapters_vision::VisionSupervisor::new(
             settings_repo.clone(),
             camera_storage.clone(),
@@ -4528,6 +4538,9 @@ async fn run_server(
             pond_adapters_vision::LiveCameraRegistry::global().clone(),
         )
         .with_classifier(classifier)
+        .with_parcel_judge(Arc::new(pond_server::parcel_judge::ModelParcelJudge::new(
+            picture_model.clone(),
+        )))
         .with_face_recognizer(face_recognition.clone())
         .with_profile_repo(profile_repo.clone())
         .with_snapshots(pond_adapters_vision::SnapshotConfig::new(

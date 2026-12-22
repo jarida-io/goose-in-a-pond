@@ -11,7 +11,7 @@ use pond_core::user_data::domain::vision as policy;
 use pond_core::user_data::ports::camera_storage::CameraStorage;
 use pond_core::user_data::ports::profile::ProfileRepository;
 use pond_core::user_data::ports::settings::SettingsRepository;
-use pond_core::user_data::ports::vision::VisionClassifier;
+use pond_core::user_data::ports::vision::{ParcelJudge, VisionClassifier};
 use pond_core::user_data::services::face_recognition_slot::FaceRecognitionSlot;
 
 use crate::annotate::KnownPerson;
@@ -68,7 +68,11 @@ impl CaptureSpec {
         }
     }
 
-    fn pipeline_config(&self, snapshots: Option<SnapshotConfig>) -> VisionPipelineConfig {
+    fn pipeline_config(
+        &self,
+        snapshots: Option<SnapshotConfig>,
+        parcel_judge: Option<Arc<dyn ParcelJudge>>,
+    ) -> VisionPipelineConfig {
         VisionPipelineConfig {
             camera_id: self.camera_id.clone(),
             motion: MotionConfig {
@@ -78,6 +82,7 @@ impl CaptureSpec {
             },
             min_event_interval: None,
             snapshots,
+            parcel_judge,
         }
     }
 }
@@ -219,6 +224,7 @@ pub struct VisionSupervisor {
     face_recognizer: Option<Arc<FaceRecognitionSlot>>,
     profiles: Option<Arc<dyn ProfileRepository>>,
     snapshots: Option<SnapshotConfig>,
+    parcel_judge: Option<Arc<dyn ParcelJudge>>,
     open_source: SourceOpener,
     discover: CameraDiscovery,
     timing: SupervisorTiming,
@@ -246,6 +252,7 @@ impl VisionSupervisor {
             face_recognizer: None,
             profiles: None,
             snapshots: None,
+            parcel_judge: None,
             open_source: Arc::new(|cfg| Box::pin(crate::capture::open_capture(cfg))),
             discover: Arc::new(|| {
                 crate::discovery::default_camera_source().map(|p| p.to_string_lossy().into_owned())
@@ -256,6 +263,12 @@ impl VisionSupervisor {
 
     pub fn with_classifier(mut self, classifier: Option<Arc<dyn VisionClassifier>>) -> Self {
         self.classifier = classifier;
+        self
+    }
+
+    /// The picture model that looks at each parcel candidate before it is announced.
+    pub fn with_parcel_judge(mut self, judge: Arc<dyn ParcelJudge>) -> Self {
+        self.parcel_judge = Some(judge);
         self
     }
 
@@ -352,7 +365,7 @@ impl VisionSupervisor {
                     self.storage.clone(),
                     self.bus.clone(),
                     &self.registry,
-                    spec.pipeline_config(self.snapshots.clone()),
+                    spec.pipeline_config(self.snapshots.clone(), self.parcel_judge.clone()),
                 ) => RunOutcome::Ended(ended),
                 change = self.watch_for_change(&spec) => RunOutcome::Changed(change),
             };
