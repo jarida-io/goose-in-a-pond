@@ -1,5 +1,6 @@
-//! The Jetson's GPU ONNX Runtime that `giap.sh onnxruntime build` installs: whether it is there,
-//! where its TensorRT engines are cached, and building them ahead of time (`onnx-engines`).
+//! The Jetson's GPU ONNX Runtime that `giap.sh onnxruntime install` (NVIDIA's package) or
+//! `giap.sh onnxruntime build` (from source) puts in place: whether it is there, where its TensorRT
+//! engines are cached, and building them ahead of time (`onnx-engines`).
 
 use std::path::{Path, PathBuf};
 
@@ -27,17 +28,25 @@ fn install_dir(data_dir: &Path, version: &str) -> PathBuf {
     data_dir.join("lib").join("onnxruntime-gpu").join(version)
 }
 
-/// The installed GPU runtime's library on a Jetson, when the install is complete.
-pub fn installed_runtime(data_dir: &Path, version: &str, on_jetson: bool) -> Option<PathBuf> {
+/// The first of `versions` installed completely on a Jetson: its directory and its library.
+fn installed(data_dir: &Path, versions: &[&str], on_jetson: bool) -> Option<(PathBuf, PathBuf)> {
     if !on_jetson {
         return None;
     }
-    let dir = install_dir(data_dir, version);
-    let lib = dir.join(format!("libonnxruntime.so.{version}"));
-    let complete = dir.join(MANIFEST).is_file()
-        && lib.is_file()
-        && PROVIDERS.iter().all(|p| dir.join(p).is_file());
-    complete.then_some(lib)
+    versions.iter().find_map(|version| {
+        let dir = install_dir(data_dir, version);
+        let lib = dir.join(format!("libonnxruntime.so.{version}"));
+        let complete = dir.join(MANIFEST).is_file()
+            && lib.is_file()
+            && PROVIDERS.iter().all(|p| dir.join(p).is_file());
+        complete.then_some((dir, lib))
+    })
+}
+
+/// The installed GPU runtime's library on a Jetson: the first of `versions`, in order of
+/// preference, whose install is complete.
+pub fn installed_runtime(data_dir: &Path, versions: &[&str], on_jetson: bool) -> Option<PathBuf> {
+    installed(data_dir, versions, on_jetson).map(|(_, lib)| lib)
 }
 
 /// `<version>-trt<tensorrt>-<sm>` from the manifest's first line: an engine is only valid for
@@ -60,13 +69,13 @@ pub fn cache_tag(header: &str) -> Option<String> {
 }
 
 /// The plan for moving models to the GPU, when the runtime this process loads is the GPU install.
-pub fn plan(data_dir: &Path, version: &str, on_jetson: bool) -> Option<GpuPlan> {
-    let lib = installed_runtime(data_dir, version, on_jetson)?;
+pub fn plan(data_dir: &Path, versions: &[&str], on_jetson: bool) -> Option<GpuPlan> {
+    let (dir, lib) = installed(data_dir, versions, on_jetson)?;
     let loaded = std::env::var_os("ORT_DYLIB_PATH").map(PathBuf::from)?;
     if loaded != lib {
         return None;
     }
-    let header = std::fs::read_to_string(install_dir(data_dir, version).join(MANIFEST)).ok()?;
+    let header = std::fs::read_to_string(dir.join(MANIFEST)).ok()?;
     let tag = cache_tag(header.lines().next()?)?;
     Some(GpuPlan {
         cache_dir: data_dir.join("cache").join("onnx-trt").join(tag),
@@ -125,16 +134,16 @@ fn loaders(data_dir: &Path) -> Vec<Loader> {
 
 /// `pond-server onnx-engines`: builds or loads every model's TensorRT engine now, one at a time,
 /// and says how each went. The setup script runs it while the pond is stopped.
-pub fn run_engines(data_dir: &Path, version: &str, on_jetson: bool) -> anyhow::Result<()> {
+pub fn run_engines(data_dir: &Path, versions: &[&str], on_jetson: bool) -> anyhow::Result<()> {
     // Only the installed GPU runtime, never a download: this command has nothing for the CPU.
     if std::env::var_os("ORT_DYLIB_PATH").is_none() {
-        if let Some(lib) = installed_runtime(data_dir, version, on_jetson) {
+        if let Some(lib) = installed_runtime(data_dir, versions, on_jetson) {
             pond_core::shared::services::process_env::set("ORT_DYLIB_PATH", lib);
         }
     }
-    let Some(plan) = plan(data_dir, version, on_jetson) else {
+    let Some(plan) = plan(data_dir, versions, on_jetson) else {
         println!("  No GPU ONNX Runtime is in use here; nothing to build.");
-        println!("  On a Jetson: bash scripts/giap.sh onnxruntime build");
+        println!("  On a Jetson: bash scripts/giap.sh onnxruntime install");
         return Ok(());
     };
     println!("  TensorRT engines in {}", plan.cache_dir.display());
@@ -198,10 +207,10 @@ mod tests {
         );
     }
 
-    fn install(data_dir: &Path, with_manifest: bool) {
-        let dir = install_dir(data_dir, "1.24.2");
+    fn install(data_dir: &Path, version: &str, with_manifest: bool) {
+        let dir = install_dir(data_dir, version);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("libonnxruntime.so.1.24.2"), b"lib").unwrap();
+        std::fs::write(dir.join(format!("libonnxruntime.so.{version}")), b"lib").unwrap();
         for p in PROVIDERS {
             std::fs::write(dir.join(p), b"provider").unwrap();
         }
@@ -213,30 +222,49 @@ mod tests {
     #[test]
     fn only_a_complete_install_on_a_jetson_is_used() {
         let tmp = tempfile::tempdir().unwrap();
-        install(tmp.path(), false);
+        let pin = &["1.24.2"];
+        install(tmp.path(), "1.24.2", false);
         assert_eq!(
-            installed_runtime(tmp.path(), "1.24.2", true),
+            installed_runtime(tmp.path(), pin, true),
             None,
             "no manifest yet"
         );
-        install(tmp.path(), true);
-        let lib = installed_runtime(tmp.path(), "1.24.2", true).expect("complete");
+        install(tmp.path(), "1.24.2", true);
+        let lib = installed_runtime(tmp.path(), pin, true).expect("complete");
         assert!(lib.ends_with("lib/onnxruntime-gpu/1.24.2/libonnxruntime.so.1.24.2"));
         assert_eq!(
-            installed_runtime(tmp.path(), "1.24.2", false),
+            installed_runtime(tmp.path(), pin, false),
             None,
             "not a Jetson"
         );
         assert_eq!(
-            installed_runtime(tmp.path(), "1.25.0", true),
+            installed_runtime(tmp.path(), &["1.25.0"], true),
             None,
             "another version"
         );
         std::fs::remove_file(install_dir(tmp.path(), "1.24.2").join(PROVIDERS[2])).unwrap();
         assert_eq!(
-            installed_runtime(tmp.path(), "1.24.2", true),
+            installed_runtime(tmp.path(), pin, true),
             None,
             "a provider is missing"
+        );
+    }
+
+    #[test]
+    fn a_source_build_is_preferred_to_the_package() {
+        let tmp = tempfile::tempdir().unwrap();
+        let versions = &["1.24.2", "1.24.0"];
+        install(tmp.path(), "1.24.0", true);
+        let lib = installed_runtime(tmp.path(), versions, true).expect("the package alone");
+        assert!(lib.ends_with("1.24.0/libonnxruntime.so.1.24.0"));
+        install(tmp.path(), "1.24.2", true);
+        let lib = installed_runtime(tmp.path(), versions, true).expect("both");
+        assert!(lib.ends_with("1.24.2/libonnxruntime.so.1.24.2"));
+        std::fs::remove_file(install_dir(tmp.path(), "1.24.2").join(MANIFEST)).unwrap();
+        let lib = installed_runtime(tmp.path(), versions, true).expect("build incomplete");
+        assert!(
+            lib.ends_with("1.24.0/libonnxruntime.so.1.24.0"),
+            "an incomplete build falls back to the package"
         );
     }
 }
