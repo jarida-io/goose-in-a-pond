@@ -45,7 +45,7 @@ The `Makefile` targets forward to these commands.
 | C compiler | `xcode-select --install` | `apt install build-essential` |
 | cmake, pkg-config | `brew install cmake pkg-config` | `apt install cmake pkg-config` |
 | ALSA, D-Bus, OpenSSL headers | not needed | `apt install libasound2-dev libdbus-1-dev libssl-dev` |
-| Go (`native/pondnet/go.mod`: 1.27.4) | `bash scripts/giap.sh go` | `bash scripts/giap.sh go` |
+| Go (`native/pondnet/go.mod`: 1.27.5) | `bash scripts/giap.sh go` | `bash scripts/giap.sh go` |
 | Node | `bash scripts/giap.sh node` | `bash scripts/giap.sh node` |
 
 `install.sh` installs cmake and pkg-config through Homebrew, and the Linux packages through apt,
