@@ -6,6 +6,8 @@ import {
   SURFACE_FILTERS, type SurfaceFilter,
 } from "./chatHistoryView";
 import "../styles/chat-history.css";
+import { api } from "../api/PondApiClient";
+import { DashboardLinkNotice } from "./DashboardLinkNotice";
 
 // A wall of conversation cards, as tall as each conversation was long. Newest-first reading order rules
 // out CSS multi-column masonry (it fills columns top to bottom); row spans keep the order.
@@ -23,9 +25,11 @@ interface Props {
   onOpen: (id: string, origin: OpenOrigin) => void;
   onNewChat: () => void;
   onDelete: (id: string) => void;
+  /** Reload the list: this dashboard became a member's, so it reads their conversations now. */
+  onLinked?: () => void;
 }
 
-export function ChatHistory({ sessions, loading, onOpen, onNewChat, onDelete }: Props) {
+export function ChatHistory({ sessions, loading, onOpen, onNewChat, onDelete, onLinked }: Props) {
   const [query, setQuery] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
 
@@ -75,6 +79,8 @@ export function ChatHistory({ sessions, loading, onOpen, onNewChat, onDelete }: 
           </button>
         </div>
       </header>
+
+      {onLinked && <DashboardLinkNotice api={api} onLinked={onLinked} />}
 
       <div className="chist__filters" role="group" aria-label="Where the conversation started">
         {SURFACE_FILTERS.map((f) => (

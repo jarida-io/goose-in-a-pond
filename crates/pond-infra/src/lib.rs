@@ -37,6 +37,7 @@ pub mod sqlite_connector_webhooks;
 pub mod sqlite_context;
 pub mod sqlite_credit_ledger;
 pub mod sqlite_device_attribution;
+pub mod sqlite_device_link;
 pub mod sqlite_device_registry;
 pub mod sqlite_dont_list;
 pub mod sqlite_draft;
