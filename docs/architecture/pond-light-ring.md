@@ -89,3 +89,21 @@ cargo run -p pond-adapters-light-ring --example ring_demo -- apa102 12  # on the
 ```
 
 It steps through every state, with the code `482913`.
+
+### Without a ring: two LEDs
+
+The `gpio_leds` example shows the same states on two plain LEDs on Linux GPIO pins: one lights for
+purple, the other for amber or the code's white. Breathing becomes a blink at the same period, and
+the spinner shows as solid purple. On a Jetson Orin Nano the defaults are header pins 38 and 40,
+which need `scripts/jetson/pond-leds` first; `POND_GPIO_CHIP`, `POND_GPIO_PURPLE` and
+`POND_GPIO_AMBER` pick others.
+
+```bash
+cargo run -p pond-adapters-light-ring --example gpio_leds                # every state in turn
+cargo run -p pond-adapters-light-ring --example gpio_leds -- code        # one state
+mkfifo /tmp/ring && cargo run -p pond-adapters-light-ring --example gpio_leds -- bridge /tmp/ring
+```
+
+`bridge` stands in for a microcontroller, so a running pond drives the LEDs through its real setup
+ports: start it with `POND_LIGHT_RING=serial:/tmp/ring POND_LIGHT_RING_BRIGHTNESS=255` (at the
+default brightness purple is too dim to count as lit).

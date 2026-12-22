@@ -51,6 +51,20 @@ pub fn serial_line(frame: &[Rgb]) -> Vec<u8> {
     out.into_bytes()
 }
 
+/// The frame a [`serial_line`] carries, or `None` for anything else, which a microcontroller
+/// ignores.
+pub fn parse_serial_line(line: &str) -> Option<Vec<Rgb>> {
+    let hex = line.trim_end().strip_prefix('#')?;
+    if hex.len() % 6 != 0 {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    (0..hex.len())
+        .step_by(6)
+        .map(|i| Some(Rgb(byte(i)?, byte(i + 2)?, byte(i + 4)?)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,5 +93,19 @@ mod tests {
             serial_line(&[Rgb(255, 0, 16), Rgb(0, 0, 0)]),
             b"#ff0010000000\n"
         );
+    }
+
+    #[test]
+    fn a_serial_line_reads_back_as_its_frame() {
+        let frame = [Rgb(255, 0, 16), Rgb(140, 40, 255), Rgb(0, 0, 0)];
+        let line = String::from_utf8(serial_line(&frame)).unwrap();
+        assert_eq!(parse_serial_line(&line), Some(frame.to_vec()));
+    }
+
+    #[test]
+    fn anything_but_a_whole_frame_is_ignored() {
+        for line in ["", "hello", "#ff00", "#ff00zz", "ff0010"] {
+            assert_eq!(parse_serial_line(line), None, "{line:?}");
+        }
     }
 }
