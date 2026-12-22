@@ -79,9 +79,8 @@ bash scripts/giap.sh check rust    # fmt, clippy and the fast-crate tests, as CI
 The first Rust build compiles Goose and llama.cpp and takes a while; later ones are quick.
 `--full` also checks the production binary.
 
-CI does not run the Rust job on pull requests from forks: the job requires a repository secret,
-`CARGO_GITHUB_TOKEN`, that GitHub does not give fork pull requests. A maintainer runs it by
-pushing your branch to `jarida-io/goose-in-a-pond`.
+CI runs the Rust job on pull requests from forks too. For a first-time contributor, GitHub waits
+for a maintainer to approve the run.
 
 ## Finding something to work on
 

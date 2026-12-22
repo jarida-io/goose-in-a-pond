@@ -85,8 +85,7 @@ Compare the lock before and after; only the family you removed should move. Do n
 2. Write the test first ([testing guide](testing/tdd_guide.md)).
 3. Implement, then run the checks for what you touched (next section).
 4. Run `scripts/live-test.sh` for any change to a migration, a route, a handler or startup
-   wiring. CI runs it only when the diff touches those paths and the repository has the
-   `CARGO_GITHUB_TOKEN` secret.
+   wiring. CI runs it only when the diff touches those paths.
 5. Push and open a pull request against `main`.
 
 Test on the Jetson first. Push the branch to the device's `origin`, deploy it with

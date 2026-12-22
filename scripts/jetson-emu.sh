@@ -209,8 +209,8 @@ cmd_box() {
     box_cmd=(cargo test -p pond-core -p pond-adapters-local-inference)
   fi
 
-  # The box keeps its own cargo caches between runs, and copies in this Mac's git checkouts so the
-  # private llama-cpp-rs-giap resolves with no credentials in the container.
+  # The box keeps its own cargo caches between runs, and copies in this Mac's git checkouts so a
+  # new box does not download every git dependency again.
   local host_git="${CARGO_HOME:-$HOME/.cargo}/git"
   local -a seed=()
   [ -d "$host_git/db" ] && seed=(-v "$host_git":/host-cargo-git:ro)

@@ -29,16 +29,6 @@ body:
         - A day
     validations:
       required: true
-  - type: dropdown
-    id: access
-    attributes:
-      label: Needs access to the private llama.cpp fork
-      description: Any Rust change does; the dashboard, docs and Swahili text do not.
-      options:
-        - "No"
-        - "Yes"
-    validations:
-      required: true
   - type: textarea
     id: task
     attributes:

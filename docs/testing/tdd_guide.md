@@ -175,7 +175,7 @@ the loopback bypass off, and digs the log for errors. `--ui` runs
 
 CI runs it only when the diff touches `crates/pond-infra/migrations/`,
 `crates/pond-api/src/routes.rs`, `crates/pond-server/src/`, the script itself or
-`tests/e2e-live/`, and only when the repository has the `CARGO_GITHUB_TOKEN` secret.
+`tests/e2e-live/`.
 
 ## 4. Desktop tests (`pond-desktop/`)
 
