@@ -182,8 +182,10 @@ impl BlePeripheral for HelperPeripheral {
     }
 
     async fn advertise(&self, advertisement: Option<Advertisement>) -> Result<(), BleError> {
-        *self.shared.wanted.lock().unwrap_or_else(|e| e.into_inner()) = advertisement;
-        let command = advertisement.map_or(Command::StopAdvertising, advertise_command);
+        *self.shared.wanted.lock().unwrap_or_else(|e| e.into_inner()) = advertisement.clone();
+        let command = advertisement
+            .as_ref()
+            .map_or(Command::StopAdvertising, advertise_command);
         if self.shared.send(command) {
             return Ok(());
         }
@@ -296,7 +298,7 @@ struct Link {
     writer: SessionWriter,
 }
 
-fn advertise_command(advertisement: Advertisement) -> Command {
+fn advertise_command(advertisement: &Advertisement) -> Command {
     Command::Advertise {
         service_uuid: super::uuid_string(advertisement.service_uuid()),
         local_name: advertisement.local_name(),
@@ -316,9 +318,13 @@ async fn drive(
     } = process;
     let (commands, outbox) = mpsc::unbounded_channel();
     let writer = tokio::spawn(write_commands(stdin, outbox));
-    let resume = *shared.wanted.lock().unwrap_or_else(|e| e.into_inner());
+    let resume = shared
+        .wanted
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     if let Some(advertisement) = resume {
-        let _ = commands.send(advertise_command(advertisement));
+        let _ = commands.send(advertise_command(&advertisement));
     }
     shared.set_commands(Some(commands.clone()));
 

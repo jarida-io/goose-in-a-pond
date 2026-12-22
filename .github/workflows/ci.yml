@@ -101,6 +101,17 @@ jobs:
       - name: Tests
         run: bash scripts/lib/onnxruntime-setup.test.sh
 
+  # scripts/lib/radio-setup.sh sets up Bluetooth audio and the Wi-Fi country with sudo, so it is
+  # tested against a fake host: what it writes, what it asks the host to run, and what doctor says.
+  radio-setup:
+    name: Radio setup - bash tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tests
+        run: bash scripts/lib/radio-setup.test.sh
+
   # 1: Rust ─────────────────────────────────────────────────────────────
   # Formatting, lints and the fast test suite. Excludes crates that pull the Goose submodule or
   # native system libs (pond-adapters-goose, pond-adapters-local-inference,

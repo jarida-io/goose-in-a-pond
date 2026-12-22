@@ -15,6 +15,7 @@ pub struct SetupRadioStatus {
     peripheral: Arc<dyn BlePeripheral>,
     wifi: Arc<dyn WifiStation>,
     channel: SetupChannel,
+    shown_name: crate::ble::ShownName,
 }
 
 impl SetupRadioStatus {
@@ -23,11 +24,21 @@ impl SetupRadioStatus {
         wifi: Arc<dyn WifiStation>,
         channel: SetupChannel,
     ) -> Self {
+        let shown_name = crate::ble::ShownName::new(std::sync::RwLock::new(
+            crate::ble::local_name(channel.config().discriminator),
+        ));
         Self {
             peripheral,
             wifi,
             channel,
+            shown_name,
         }
+    }
+
+    /// Report the name the advertising controller advertises under.
+    pub fn with_shown_name(mut self, shown_name: crate::ble::ShownName) -> Self {
+        self.shown_name = shown_name;
+        self
     }
 }
 
@@ -42,8 +53,12 @@ impl SetupRadios for SetupRadioStatus {
     }
 
     fn advertising_as(&self) -> Option<String> {
-        (self.peripheral.status() == PeripheralStatus::Advertising)
-            .then(|| crate::ble::local_name(self.channel.config().discriminator))
+        (self.peripheral.status() == PeripheralStatus::Advertising).then(|| {
+            self.shown_name
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        })
     }
 
     async fn wifi(&self) -> WifiCapabilities {

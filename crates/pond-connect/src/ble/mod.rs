@@ -14,7 +14,7 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 
-pub use peripheral::{Advertisement, BleError, BlePeripheral, PeripheralStatus};
+pub use peripheral::{Advertisement, BleError, BlePeripheral, PeripheralStatus, ShownName};
 
 /// This host's peripheral: BlueZ on Linux, the CoreBluetooth helper on macOS, refusal elsewhere.
 pub fn platform() -> Arc<dyn BlePeripheral> {
@@ -62,6 +62,25 @@ pub fn discriminator_from_service_uuid(uuid: u128) -> Option<Discriminator> {
 /// which a phone may never see.
 pub fn local_name(discriminator: Discriminator) -> String {
     format!("{LOCAL_NAME_PREFIX}{discriminator}")
+}
+
+/// The longest name a scan response carries: 31 bytes, less the field's length and type.
+pub const MAX_LOCAL_NAME_BYTES: usize = 29;
+
+/// What the pond is called over Bluetooth: the household's name for it, cut to fit a scan
+/// response on a character boundary, or its card's label (`Pond c1cd`) while it has none.
+pub fn display_name(discriminator: Discriminator, household: Option<&str>) -> String {
+    let Some(name) = household.map(str::trim).filter(|n| !n.is_empty()) else {
+        return local_name(discriminator);
+    };
+    // The end of the last whole character that fits.
+    let cut = name
+        .char_indices()
+        .map(|(start, c)| start + c.len_utf8())
+        .take_while(|&end| end <= MAX_LOCAL_NAME_BYTES)
+        .last()
+        .unwrap_or(0);
+    name.get(..cut).unwrap_or_default().trim_end().to_string()
 }
 
 /// The discriminator a phone reads back from an advertiser's name, to find the pond on its card.
@@ -121,6 +140,24 @@ mod tests {
         assert_eq!(
             discriminator_from_service_uuid(advertised_service_uuid(id) ^ (1 << 16)),
             None
+        );
+    }
+
+    #[test]
+    fn a_named_pond_goes_by_its_name_and_an_unnamed_one_by_its_card() {
+        let id = Discriminator::new(0xfbc2);
+        assert_eq!(display_name(id, Some("EXILE'S GIAP")), "EXILE'S GIAP");
+        assert_eq!(display_name(id, Some("  ")), "Pond fbc2");
+        assert_eq!(display_name(id, None), "Pond fbc2");
+        let long = "The Oyugi household's pond by the front door";
+        let cut = display_name(id, Some(long));
+        assert!(cut.len() <= MAX_LOCAL_NAME_BYTES, "{cut}");
+        assert!(long.starts_with(&cut));
+        let wide = "Nyumbani ya Wanjiru na Otieno \u{1F3E1}";
+        let cut = display_name(id, Some(wide));
+        assert!(
+            cut.len() <= MAX_LOCAL_NAME_BYTES && wide.starts_with(&cut),
+            "cut on a character"
         );
     }
 

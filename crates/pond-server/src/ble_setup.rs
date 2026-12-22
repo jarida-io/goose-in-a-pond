@@ -38,11 +38,11 @@ pub fn start(
         context = context.with_event_log(event_log);
     }
     let channel = SetupChannel::new(context);
-    let radios = Arc::new(SetupRadioStatus::new(
-        peripheral.clone(),
-        wifi,
-        channel.clone(),
-    ));
+    let shown_name = pond_connect::ble::ShownName::default();
+    let radios = Arc::new(
+        SetupRadioStatus::new(peripheral.clone(), wifi, channel.clone())
+            .with_shown_name(shown_name.clone()),
+    );
     let controller = AdvertisingController::new(
         peripheral,
         channel,
@@ -50,7 +50,8 @@ pub fn start(
         state.settings_repo.clone(),
         Arc::new(HostNetwork),
     )
-    .with_pairing_lock(state.handshake.clone());
+    .with_pairing_lock(state.handshake.clone())
+    .with_shown_name(shown_name);
     tokio::spawn(controller.run());
     radios
 }
