@@ -251,8 +251,7 @@ impl DeviceControlMcpServer {
         // A schedule runs with nobody present, so its turn reads as a guest's; the household set
         // it up, and a schedule that switches a light must still switch it.
         if matches!(scope, ProfileScope::Guest)
-            && crate::session_meta::turn_session(&ctx.meta, self.turns.clone())
-                .is_some_and(|session| session.starts_with(SCHEDULE_SESSION_PREFIX))
+            && crate::session_meta::from_a_scheduled_run(&ctx.meta, self.turns.clone())
         {
             return (ProfileScope::Household, Some(Role::Owner));
         }
@@ -319,9 +318,6 @@ impl DeviceControlMcpServer {
         }
     }
 }
-
-/// The pond session prefix of a schedule's run (`schedule_executors.rs`).
-const SCHEDULE_SESSION_PREFIX: &str = "sched-";
 
 /// Said to a guest when the device list can't be read: their access can't be checked without it.
 const DEVICES_UNCHECKED: &str =
