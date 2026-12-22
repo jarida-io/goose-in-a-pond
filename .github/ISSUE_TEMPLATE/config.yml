@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Ask a question
+    url: https://github.com/jarida-io/goose-in-a-pond/discussions/categories/q-a
+    about: Questions about setting up or using a Pond go in Discussions.
   - name: Report a security vulnerability
     url: https://github.com/jarida-io/goose-in-a-pond/security/policy
     about: Report privately, not in a public issue.
