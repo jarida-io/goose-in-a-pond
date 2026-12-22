@@ -31,8 +31,8 @@ directly without Goose, exists for the quarantined `pond` path only.
 - Cargo resolves the goose crates' `workspace = true` entries against GIAP's root `Cargo.toml`, so
   that file mirrors `goose/Cargo.toml`'s `[workspace.dependencies]` and its `[patch.crates-io]`
   entries (the `pctx_*` crates from `goose/vendor/`). `rmcp` is pinned to `=2.1.0` in both.
-- `llama-cpp-2` and `llama-cpp-sys-2` are pinned `=0.1.156` and come from the private
-  `jarida-io/llama-cpp-rs-giap` fork, so any build needs a git credential that can read it.
+- `llama-cpp-2` and `llama-cpp-sys-2` are pinned `=0.1.156` and come from the public
+  `jarida-io/llama-cpp-rs-giap` fork at a pinned commit, which any build fetches from GitHub.
 - `pond-core` never imports goose. CI's fast crates compile without the submodule; the production
   check (`cargo check -p pond-server -p pond-adapters-goose --all-targets`) is what builds it.
 

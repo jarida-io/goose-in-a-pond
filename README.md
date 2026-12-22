@@ -49,7 +49,7 @@ Every tool the assistant can call is an MCP server.
 |---|---|
 | **Local models** | GGUF in process through llama.cpp by default, LiteRT-LM for `.litertlm` models, or an Ollama, llamafile or OpenAI-compatible server. The pond recommends models for its hardware and downloads them on first use |
 | **Voice in the room** | The server runs the voice loop on the pond's own microphone and speaker: a "hey goose" wake word, Silero for the end of speech, Whisper in process, Kokoro to speak. Saying the wake word again interrupts the reply |
-| **Tools** | GIAP's own MCP servers run in process as goose extensions: memory, schedules, weather, knowledge and web search, system, devices, sensors, vision and questions, with travel, context and orchestration off until switched on. A household can add any other MCP server |
+| **Tools** | GIAP's own MCP servers run in process as goose extensions: memory, schedules, weather, knowledge and web search, system, devices, sensors, vision, questions and personal context, with travel and orchestration off until switched on. A household can add any other MCP server |
 | **Memory and personal context** | Memories extracted from conversations in the background, a fact sheet per member, and a local vector index over personal context, attached to each turn |
 | **Devices** | Matter devices through a bundled matter.js controller; camera motion and face recognition as optional features |
 | **Schedules and rules** | Cron or one-shot routines that run an agent prompt or a webhook, and rules that fire on a sensor, camera or device event |
@@ -120,7 +120,7 @@ The rest of this section is what that does, and how to do each step by hand.
 ### 1. Prerequisites
 
 - **Rust** stable via [rustup](https://rustup.rs). `giap.sh install` fetches it if it's missing.
-- **Go ≥ 1.27**. The build compiles the bundled `pondnet` network helper (`native/pondnet`) next to `pond-server`. The installer does not install Go for you.
+- **Go ≥ 1.27.4** (`native/pondnet/go.mod`) for the bundled `pondnet` network helper, built next to `pond-server`. `bash scripts/giap.sh go` uses one you already have or downloads it after asking, and `giap.sh build` offers the same before it compiles. `giap.sh install` builds the helper with the `go` on your `PATH`, so put a downloaded one there first (`giap.sh go` prints the line).
 - **Node** `^22.13 || ^24 || >=26` for the desktop app and the tests (`.nvmrc` says 22). **≥ 20.19** is enough to build the web UI, and an older Node can still run the server. Not sure what you have? `bash scripts/giap.sh node` checks, uses one you already have (nvm, fnm, volta, asdf), or downloads one after asking. See [Node](docs/developer/installation.md#node).
 - **Git** with submodule support (goose is vendored as the `goose` submodule)
 - **cmake** and a C/C++ toolchain (`install.sh` installs these on Linux)
@@ -253,7 +253,7 @@ under the data directory, not to journald.
 ### 8. Jetson Orin Nano
 
 Deploy from your dev machine. The Jetson's Node is too old to build the UI, so the UI
-is built locally and synced, and the CUDA build runs on the device (~35 min from clean):
+is built locally and synced, and the CUDA build runs on the device (about 50 minutes from clean):
 
 ```bash
 bash scripts/giap.sh deploy      # wraps scripts/jetson.sh deploy with a safety check

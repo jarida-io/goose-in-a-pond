@@ -84,7 +84,10 @@ stale code and report success. `scripts/jetson/deploy.sh` then:
    migrations, sizes the context, loads the embedder and warms the prompt prefix before it binds.
    `--no-restart` leaves the service as it was.
 
-A cold CUDA build takes 35 minutes or more; an incremental one after a submodule bump about ten.
+A cold CUDA build takes about 50 minutes: on 2026-11-07 a deploy that rebuilt every crate, both
+CUDA libraries included, took 48 minutes
+([#821](https://github.com/jarida-io/goose-in-a-pond/pull/821)). An incremental one after a
+submodule bump takes about ten.
 
 ### Building on the board
 

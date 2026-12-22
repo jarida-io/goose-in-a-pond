@@ -58,7 +58,7 @@ Moving any of these is a deliberate change with its own commit; see
 | `pctx_*` (four crates) | `goose/vendor/pctx_*` | RMCP 2.1 and OpenTelemetry 0.32 compatibility for Goose's optional code-mode |
 | `whisper-rs-sys` | `vendor/whisper-rs-sys` | keeps Whisper's private GGML symbols apart from llama.cpp's on Linux |
 | `cpal` | `vendor/cpal` | keeps open only the ALSA direction a stream uses (`vendor/cpal/POND-PATCH.md`) |
-| `llama-cpp-2`, `llama-cpp-sys-2` | the private fork at a pinned rev | above |
+| `llama-cpp-2`, `llama-cpp-sys-2` | the public `jarida-io/llama-cpp-rs-giap` fork at a pinned rev | above |
 
 The `frost-*` crates, which the Breez SDK behind `pond-adapters-lightning` pulls from
 `lightsparkdev/frost`, are patched to a fork at a pinned rev.

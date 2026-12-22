@@ -2,7 +2,7 @@
 # Tests for local-checks.sh. Run: bash scripts/lib/local-checks.test.sh   (also under /bin/bash 3.2)
 #
 # No network and no build. The crate lists are read from the real ci.yml; changed-file detection
-# runs in a scratch git repository; the Rust access check runs against a fake git and cargo.
+# runs in a scratch git repository; the fork reachability check runs against a fake git and cargo.
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -120,11 +120,14 @@ test_every_area_runs_after_one_fails() {
   eq "$rc" 1 && contains "$out" "Passed: shell" && contains "$out" "Failed: go"
 }
 
-test_without_access_to_the_private_fork_rust_says_what_to_do_and_builds_nothing() {
+test_when_the_llama_fork_is_unreachable_rust_says_so_and_builds_nothing() {
   mkdir -p "$SCRATCH/bin"
   cat >"$SCRATCH/bin/git" <<'EOF'
 #!/usr/bin/env bash
-[ "$1" = ls-remote ] && exit 128
+if [ "$1" = ls-remote ]; then
+  echo "fatal: unable to access '$3/': Could not resolve host: github.com" >&2
+  exit 128
+fi
 exit 0
 EOF
   cat >"$SCRATCH/bin/cargo" <<EOF
@@ -136,8 +139,10 @@ EOF
   local out rc
   out="$(PATH="$SCRATCH/bin:$PATH" LC_REPO="$REPO" lc_main rust 2>&1)"; rc=$?
   eq "$rc" 1 || return 1
-  contains "$out" "jarida-io/llama-cpp-rs-giap" && contains "$out" "check desktop" || return 1
-  [ ! -e "$SCRATCH/cargo-ran" ] || { echo "cargo ran without access to the private fork"; return 1; }
+  contains "$out" "Could not resolve host: github.com" || return 1
+  contains "$out" "Could not reach https://github.com/jarida-io/llama-cpp-rs-giap" || return 1
+  contains "$out" "check desktop" && lacks "$out" "maintainer" || return 1
+  [ ! -e "$SCRATCH/cargo-ran" ] || { echo "cargo ran although the fork could not be reached"; return 1; }
 }
 
 for fn in $(declare -F | awk '{print $3}' | grep '^test_'); do
