@@ -55,11 +55,17 @@ radio() { # radio <name> <type> <soft> <hard>
   printf '%s\n' "$4" > "$W/root/sys/class/rfkill/$1/hard"
 }
 
+bluez_conf() { # bluez_conf <line>...: BlueZ's main.conf
+  mkdir -p "$W/root/etc/bluetooth"
+  printf '%s\n' "$@" > "$W/root/etc/bluetooth/main.conf"
+}
+
 # A healthy Jetson: radios free, bluetoothd up, four advertising slots, NM granting the user.
 healthy() {
   radio rfkill0 bluetooth 0 0
   radio rfkill1 wlan 0 0
   mkdir -p "$W/root/sys/class/bluetooth/hci0" "$W/root/sys/class/bluetooth/hci0:64"
+  bluez_conf '[General]' '' '[BR]' 'PageScanInterval = 1024' 'PageScanWindow = 128' '' '[Policy]' 'AutoEnable=true'
   fake systemctl 'echo active'
   fake busctl 'case "$*" in *SupportedInstances*) echo "y 4" ;; *ActiveInstances*) echo "y 1" ;; *) exit 1 ;; esac'
   fake nmcli 'printf "org.freedesktop.NetworkManager.settings.modify.system:%s\norg.freedesktop.NetworkManager.network-control:%s\n" "${NM_ANSWER:-yes}" "${NM_ANSWER:-yes}"'
@@ -261,6 +267,45 @@ test_a_host_without_radios_or_networkmanager_is_information_only() {
   eq "$CONNECT_DOCTOR_WARN" 0
 }
 
+
+test_listening_times_are_added_and_everything_else_is_kept() {
+  world
+  bluez_conf '[General]' '#Name = BlueZ' '' '[Policy]' 'AutoEnable=true'
+  eq "$(connect_page_scan_state)" absent || return 1
+  connect_page_scan_install || return 1
+  eq "$(cat "$W/root/etc/bluetooth/main.conf")" "$(printf '%s\n' '[General]' '#Name = BlueZ' '' '[Policy]' \
+    'AutoEnable=true' '' '[BR]' 'PageScanInterval = 1024' 'PageScanWindow = 128')" || return 1
+  eq "$(connect_page_scan_state)" present || return 1
+  contains "$(logged)" "sudo systemctl restart bluetooth"
+}
+
+test_listening_times_already_there_are_replaced_once() {
+  world
+  bluez_conf '[BR]' 'PageScanWindow=18' '#PageScanType=0' 'PageTimeout=8192' '[LE]' 'ScanWindow = 1'
+  connect_page_scan_install || return 1
+  local once; once="$(cat "$W/root/etc/bluetooth/main.conf")"
+  eq "$once" "$(printf '%s\n' '[BR]' 'PageScanInterval = 1024' 'PageScanWindow = 128' '#PageScanType=0' \
+    'PageTimeout=8192' '[LE]' 'ScanWindow = 1')" || return 1
+  connect_page_scan_install || return 1
+  eq "$(cat "$W/root/etc/bluetooth/main.conf")" "$once" || return 1
+  contains "$(logged)" "already listens"
+}
+
+test_listening_times_dry_run_and_no_bluez_write_nothing() {
+  world
+  connect_page_scan_install || return 1
+  [ ! -e "$W/root/etc/bluetooth" ] || return 1
+  bluez_conf '[General]'
+  DRY_RUN=true connect_page_scan_install || return 1
+  eq "$(cat "$W/root/etc/bluetooth/main.conf")" '[General]'
+}
+
+test_a_pond_that_rarely_listens_is_a_warning_with_its_fix() {
+  world; healthy
+  bluez_conf '[General]'
+  connect_doctor nano
+  contains "$(logged)" "warn: Bluetooth rarely listens" && contains "$(logged)" "giap.sh wifi-grant"
+}
 
 test_giap_offers_the_grant_command_and_the_doctor_calls_the_library() {
   local giap="$HERE/../giap.sh"

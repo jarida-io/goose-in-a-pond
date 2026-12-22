@@ -116,9 +116,11 @@ connection and passed on its data without sending the host the connection-comple
 had no connection to answer on. Newer firmware did not change that. After a power cut on 2026-12-22
 the event arrived and a phone resumed over BLE, so the fault comes and goes; its cause is not known.
 
-**Not proven yet.** The Jetson registers the service, but the two calls an A57 made on 2026-12-22
-ended without the pond hearing them (one a page timeout). Its Wi-Fi was on 2.4 GHz through the same
-chip, which may be drowning out BlueZ's default page scan (11.25 ms in every 1.28 s).
+**Listening times.** With BlueZ's default page scan (11.25 ms in every 1.28 s) both calls an A57 made
+to the Jetson on 2026-12-22 went unanswered. With 80 ms in every 640 ms, three of three connected in
+2.4 to 3.1 s and resumed. Its Wi-Fi was on 2.4 GHz through the same chip, the likely reason the short
+window was missed. `giap.sh wifi-grant` writes the longer times to `/etc/bluetooth/main.conf`, and the
+doctor warns when they are missing. Changing the Wi-Fi over this link is not yet tested on a device.
 
 - **Service.** An RFCOMM service with UUID `9c261256-10c4-423a-9244-c5dbbd9e342c`, registered with
   bluetoothd beside the GATT service and on whenever that is. bluetoothd accepts only a phone already
