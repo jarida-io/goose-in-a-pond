@@ -115,7 +115,7 @@ pub fn parse_paired(list: &str) -> Vec<String> {
 /// The paired devices, in whichever spelling this BlueZ takes: `devices Paired` from 5.65,
 /// `paired-devices` before (5.64 on the Jetson answers the new one with "Too many arguments").
 /// `None` when bluetoothctl cannot run at all.
-async fn paired_devices() -> Option<String> {
+pub(crate) async fn paired_devices() -> Option<String> {
     let list = crate::connections::run_bluetoothctl(&["devices", "Paired"])
         .await
         .ok()?;

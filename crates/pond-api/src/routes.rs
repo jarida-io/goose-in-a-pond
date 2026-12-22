@@ -217,6 +217,12 @@ pub fn api_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/connections/bluetooth/devices/{address}",
             delete(crate::connections::bluetooth_forget),
         )
+        .route(
+            "/presence/phone",
+            get(crate::phone_presence::phone_status)
+                .post(crate::phone_presence::link_phone)
+                .delete(crate::phone_presence::unlink_phone),
+        )
         .route("/setup/status", get(crate::connections::setup_status))
         // Local diagnostics; network peers must authenticate, and speaking needs the credential.
         .route("/test", get(test_services))

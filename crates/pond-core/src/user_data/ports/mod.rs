@@ -34,6 +34,7 @@ pub mod member_agents;
 pub mod memory_consolidator;
 pub mod memory_repository;
 pub mod onboarding;
+pub mod phone_presence;
 pub mod place_lookup;
 pub mod profile;
 pub mod profile_interview;

@@ -3144,6 +3144,8 @@ async fn run_server(
     // Created before the Matter runtime, which publishes sensor updates onto it.
     let event_bus: Arc<dyn pond_core::shared::ports::event_bus::EventBus> =
         Arc::new(InProcessEventBus::new());
+    // Members who linked their phone: arrived and departed, from whether it answers over Bluetooth.
+    pond_api::phone_presence::spawn(db.system.clone(), event_bus.clone());
 
     // Vision presence tracker: holds background inference chores while a person is in view.
     {

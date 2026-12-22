@@ -32,12 +32,29 @@ The script is `scripts/lib/radio-setup.sh`; its tests are `scripts/lib/radio-set
   back to its volume when the bus is free. PulseAudio's `module-role-ducking` cannot do this: the
   bus keeps its one stream open for the pond's whole life, so the music would stay lowered forever.
 
+## Knowing who is home (`pond-api` `phone_presence`)
+
+A member turns this on from their own phone. The phone sends its name, and the pond links it to
+the paired Bluetooth device of that name (refused when none or more than one has it). Every minute
+the pond asks each linked phone for its name with `hcitool name`: a remote name request, which a
+phone with Bluetooth on answers when it is in range, and which connects nothing and takes no audio.
+
+`domain::phone_presence::PresenceTracker` turns the answers into edges. The first answer after an
+absence is an arrival; ten minutes without an answer is a departure. A phone silent from the
+pond's first look counts as away without a departure, since nobody was seen to leave. Each edge
+is a `BusEvent::Presence` with `IdentificationSource::PairedDevice` (a device paired to that
+member), so agents' `presence.arrive` and `presence.leave` triggers fire on it. Links live in
+`phone_presence_links` (migration 0124) and go when the phone's device row does. Nothing leaves the
+pond.
+
 ## Log lines
 
 `bluetooth_name_changed`, `bluetooth_name_set`, `bluetooth_name_failed`; `bluetooth_keeper_started`,
 `bluetooth_keeper_reconnecting`, `bluetooth_keeper_connected`, `bluetooth_keeper_unreachable`,
 `bluetooth_keeper_choice`, `bluetooth_keeper_stopped`; `music_duck_started`, `music_ducked`,
-`music_restored`, `music_duck_failed`, `music_restore_failed`, `music_duck_unavailable`.
+`music_restored`, `music_duck_failed`, `music_restore_failed`, `music_duck_unavailable`;
+`phone_presence_started`, `phone_presence_linked`, `phone_presence_unlinked`, `phone_presence_unmatched`,
+`phone_presence_edge`, `phone_presence_failed`, `phone_presence_unavailable`.
 
 ## Not covered
 
