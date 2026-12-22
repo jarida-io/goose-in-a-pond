@@ -120,7 +120,7 @@ The rest of this section is what that does, and how to do each step by hand.
 ### 1. Prerequisites
 
 - **Rust** stable via [rustup](https://rustup.rs). `giap.sh install` fetches it if it's missing.
-- **Go ≥ 1.27.4** (`native/pondnet/go.mod`) for the bundled `pondnet` network helper, built next to `pond-server`. `bash scripts/giap.sh go` uses one you already have or downloads it after asking, and `giap.sh build` offers the same before it compiles. `giap.sh install` builds the helper with the `go` on your `PATH`, so put a downloaded one there first (`giap.sh go` prints the line).
+- **Go ≥ 1.27.4** (`native/pondnet/go.mod`) for the bundled `pondnet` network helper, built next to `pond-server`. `bash scripts/giap.sh go` uses one you already have or downloads it after asking, and `giap.sh install` and `giap.sh build` offer the same before they compile. The builds use that Go even when it is not on your `PATH`; without one, the pond builds and runs with remote access off.
 - **Node** `^22.13 || ^24 || >=26` for the desktop app and the tests (`.nvmrc` says 22). **≥ 20.19** is enough to build the web UI, and an older Node can still run the server. Not sure what you have? `bash scripts/giap.sh node` checks, uses one you already have (nvm, fnm, volta, asdf), or downloads one after asking. See [Node](docs/developer/installation.md#node).
 - **Git** with submodule support (goose is vendored as the `goose` submodule)
 - **cmake** and a C/C++ toolchain (`install.sh` installs these on Linux)

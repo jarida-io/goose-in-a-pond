@@ -2,7 +2,8 @@
 # go-setup.sh: the Go that builds the remote-access helper, finding one, and getting one.
 #
 # Sourced, never run: it defines functions and does nothing else. Used by scripts/giap.sh (`giap.sh
-# go`, the release build and the doctor).
+# go`, the release build, the install and the doctor), scripts/install.sh and
+# scripts/build-network-helper.sh.
 #
 # The helper (native/pondnet) is the only Go here, and its go.mod names the version it needs on its
 # `go` line, or on a `toolchain` line when there is one. A Go older than 1.21 cannot read a three-part
@@ -97,11 +98,11 @@ go_record() {
   printf '%s\n' "$1" > "$f"
 }
 
-# Put a Go at or above the pin first on PATH for this process. Prints the version and directory as
-# "version|dir"; fails, changing nothing, when there is no such Go.
+# Put a Go at or above the pin first on PATH for this process, reading the pin from the go.mod given
+# or the one under REPO_ROOT. Prints "version|dir"; fails, changing nothing, when there is no such Go.
 go_use_repo() {
   local need line dir
-  need="$(go_required_version)" || return 1
+  need="$(go_required_version "${1:-}")" || return 1
   line="$(go_find_ok "$need")" || return 1
   dir="${line#*|}"
   case ":$PATH:" in *":$dir:"*) ;; *) PATH="$dir:$PATH"; export PATH ;; esac
@@ -195,7 +196,7 @@ go_ensure() {
     ver="${line%%|*}"; dir="${line#*|}"
     ok "found go $ver in $dir; nothing to download"
     if [ "${DRY_RUN:-false}" = true ]; then note "dry run: not recording it"; else
-      go_record "$dir" && note "recorded, so giap.sh uses it whatever your shell's default is"
+      go_record "$dir" && note "recorded, so GIAP's builds use it whatever your shell's default is"
     fi
     return 0
   fi
@@ -207,6 +208,6 @@ go_ensure() {
   if [ "${DRY_RUN:-false}" = true ]; then ok "dry run: nothing was changed"; return 0; fi
   ver="$(go_version_of "$dir/go")" || { bad "the downloaded go does not run"; return 1; }
   ok "go $ver is ready in $dir"
-  go_record "$dir" && note "recorded, so giap.sh uses it; in your own shell: export PATH=\"$dir:\$PATH\""
+  go_record "$dir" && note "recorded, so GIAP's builds use it; in your own shell: export PATH=\"$dir:\$PATH\""
   return 0
 }

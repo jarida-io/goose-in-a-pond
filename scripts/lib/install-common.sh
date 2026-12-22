@@ -25,7 +25,7 @@ step()    { echo -e "\n${BOLD}  -- Step $1: $2 --${NC}"; }
 # Each installer stage sets these; the summary uses them at the end.
 S_RUST=""; S_SUBMODULE=""; S_DEPS=""; S_BUILD=""; S_SETUP=""
 S_WHISPER=""; S_PIPER=""; S_LLM=""; S_VERIFY=""; S_DESKTOP=""
-S_SYSTEMD=""; S_MDNS=""; S_ACCOUNT=""
+S_SYSTEMD=""; S_MDNS=""; S_ACCOUNT=""; S_HELPER=""
 
 status_icon() {
   case "$1" in
@@ -201,6 +201,14 @@ preflight_checks() {
     ok=false
   fi
 
+  # Go builds the remote-access helper after the long build, so say now when there is none.
+  local go_need="" go_line=""
+  if go_need="$(go_required_version "${REPO_DIR}/native/pondnet/go.mod")" && go_line="$(go_find_ok "$go_need")"; then
+    success "Go ${go_line%%|*} for the remote-access helper"
+  else
+    warn "No Go ${go_need:-?} or newer -- the remote-access helper will be skipped, so remote access stays off (bash scripts/giap.sh go finds or downloads one)"
+  fi
+
   if [ "$ok" = false ]; then
     error "Missing prerequisites. Install them and re-run this script."
     exit 1
@@ -257,10 +265,13 @@ print_summary() {
   echo -e "${BOLD}  +-------------------------------------------+${NC}"
   echo ""
 
+  local helper_note=""
+  if [ "$S_HELPER" = "missing" ]; then helper_note="(no Go: bash scripts/giap.sh go)"; fi
   print_row "Rust toolchain"       "$S_RUST"      "${RUST_VER:-}"
   print_row "Goose submodule"      "$S_SUBMODULE"
   print_row "System dependencies"  "$S_DEPS"
   print_row "pond-server binary"   "$S_BUILD"     "(${BUILD_PROFILE:-release})"
+  print_row "Remote-access helper" "$S_HELPER"    "$helper_note"
   print_row "Server setup"         "$S_SETUP"
   print_row "Whisper ASR"          "$S_WHISPER"
   print_row "Piper TTS"            "$S_PIPER"
