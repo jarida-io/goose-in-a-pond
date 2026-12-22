@@ -106,10 +106,14 @@ jobs:
   # native system libs (pond-adapters-goose, pond-adapters-local-inference,
   # pond-adapters-face-onnx, pond-server) to keep compile time reasonable.
   #
-  # Pull requests from forks run this job too, with no secrets and a read-only token, so no step
-  # and no git dependency (the llama.cpp fork included) may need a credential.
+  # A pull request from a fork gets no repository secrets, so CARGO_GITHUB_TOKEN is empty there
+  # and the private llama-cpp-rs-giap fetch cannot succeed. Failing on a cause the author cannot
+  # fix was most of this job's red, so a fork PR skips it. A skipped job reports success, so
+  # `rust-fork-notice` fails in its place when the PR changes Rust; require both checks together.
+  # Pushes and same-repository PRs still run it, and still fail loudly when the secret is missing.
   rust:
     name: Rust — fmt / clippy / test
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -153,8 +157,30 @@ jobs:
         # pond-connect, and pond-server links it.
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libdbus-1-dev protobuf-compiler
 
+      - name: Validate private dependency credential routing
+        run: |
+          bash -n scripts/ci/git-askpass.sh
+          python3 scripts/ci/test_git_askpass.py
+
       - name: Fetch locked dependencies
-        run: cargo fetch --locked
+        env:
+          CARGO_GITHUB_TOKEN: ${{ secrets.CARGO_GITHUB_TOKEN || secrets.GIAP_PRIVATE_FORK_TOKEN }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+          GIT_ASKPASS: ${{ github.workspace }}/scripts/ci/git-askpass.sh
+          GIT_TERMINAL_PROMPT: '0'
+          LC_ALL: C
+          # Include the path in credential prompts and disable stored helpers.
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.useHttpPath
+          GIT_CONFIG_VALUE_0: 'true'
+          GIT_CONFIG_KEY_1: credential.helper
+          GIT_CONFIG_VALUE_1: ''
+        run: |
+          if [ -z "$CARGO_GITHUB_TOKEN" ]; then
+            echo '::error::CARGO_GITHUB_TOKEN is required with read-only Contents access to jarida-io/llama-cpp-rs-giap. See scripts/ci/README.md.'
+            exit 1
+          fi
+          cargo fetch --locked
 
       - name: cargo fmt
         run: cargo fmt --check
@@ -288,10 +314,41 @@ jobs:
       - name: cargo test (lightning payment rail — pond-adapters-lightning)
         run: cargo test -p pond-adapters-lightning
 
+      # rust-cache saves ~/.cargo/git after this job, and a fork's pull_request run can restore a
+      # cache written on this repository's branches. Take the private fork's source out first so
+      # no cache carries it; the next run fetches it again with the token.
+      - name: Keep the private dependency out of the cache
+        if: always()
+        run: rm -rf ~/.cargo/git/db/llama-cpp-rs-giap-* ~/.cargo/git/checkouts/llama-cpp-rs-giap-*
+
   # 2: Frontend ─────────────────────────────────────────────────────────
   # Runs Vitest unit tests and Playwright E2E tests.
   # Playwright spins up the Vite dev server itself (no pond-server process needed —
   # all API calls are intercepted by page.route() mocks in the test files).
+  rust-fork-notice:
+    name: Rust — skipped on a fork PR
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Fail when the PR changes Rust
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          files="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')"
+          rust="$(printf '%s\n' "$files" | grep -E '\.rs$|(^|/)Cargo\.(toml|lock)$|^(crates|vendor|\.cargo)/|^goose$|^Cross\.toml$' || true)"
+          if [ -z "$rust" ]; then
+            echo "This PR changes no Rust, so the skipped Rust job leaves nothing unverified."
+            exit 0
+          fi
+          printf 'Rust in this PR:\n%s\n' "$rust"
+          echo "::error title=Rust not verified on this PR::$HEAD_REPO is a fork, and fork PRs get no CARGO_GITHUB_TOKEN, so the private jarida-io/llama-cpp-rs-giap dependency cannot be fetched. Push the branch to jarida-io/goose-in-a-pond to run the Rust checks before merging. See scripts/ci/README.md."
+          exit 1
+
   matter-server:
     name: Matter controller — tsc / vitest
     runs-on: ubuntu-latest
@@ -737,7 +794,7 @@ jobs:
   # rows, route registration, auth middleware, or the wiring in main.rs. That is
   # where several real defects have been.
   #
-  # Like the Rust job, it runs on pull requests from forks, with no secrets and a read-only token.
+  # It is gated twice, because it is slow and because it cannot always run.
   live-test-gate:
     name: Live test — gate
     runs-on: ubuntu-latest
@@ -750,10 +807,24 @@ jobs:
           fetch-depth: 0
 
       - id: decide
+        # The secret is read here rather than in an `if:`, because the secrets
+        # context is not available to job-level conditions.
         env:
+          HAS_TOKEN: ${{ secrets.CARGO_GITHUB_TOKEN != '' || secrets.GIAP_PRIVATE_FORK_TOKEN != '' }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
+
+          # cargo resolves the whole workspace before building any member, and
+          # pond-adapters-local-inference takes llama-cpp-2 from the private
+          # jarida-io/llama-cpp-rs-giap. Without a credential nothing in this
+          # workspace compiles -- which is also why `Rust — fmt / clippy / test`
+          # is red. Skip rather than add a fifth permanently-failing check.
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Live test skipped::CARGO_GITHUB_TOKEN (or legacy GIAP_PRIVATE_FORK_TOKEN) is not set, so cargo cannot fetch jarida-io/llama-cpp-rs-giap. Add the secret to enable this job."
+            exit 0
+          fi
 
           # A cold build here compiles Goose and llama.cpp, so it is not worth
           # paying on a change it cannot say anything about. These are the paths
@@ -787,8 +858,30 @@ jobs:
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libdbus-1-dev protobuf-compiler
 
+      - name: Validate private dependency credential routing
+        run: |
+          bash -n scripts/ci/git-askpass.sh
+          python3 scripts/ci/test_git_askpass.py
+
       - name: Fetch locked dependencies
-        run: cargo fetch --locked
+        env:
+          CARGO_GITHUB_TOKEN: ${{ secrets.CARGO_GITHUB_TOKEN || secrets.GIAP_PRIVATE_FORK_TOKEN }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+          GIT_ASKPASS: ${{ github.workspace }}/scripts/ci/git-askpass.sh
+          GIT_TERMINAL_PROMPT: '0'
+          LC_ALL: C
+          # Include the path in credential prompts and disable stored helpers.
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.useHttpPath
+          GIT_CONFIG_VALUE_0: 'true'
+          GIT_CONFIG_KEY_1: credential.helper
+          GIT_CONFIG_VALUE_1: ''
+        run: |
+          if [ -z "$CARGO_GITHUB_TOKEN" ]; then
+            echo '::error::CARGO_GITHUB_TOKEN is required with read-only Contents access to jarida-io/llama-cpp-rs-giap. See scripts/ci/README.md.'
+            exit 1
+          fi
+          cargo fetch --locked
 
       # live-test.sh drives the dashboard the server actually serves when asked
       # for --ui; without Node it still runs every HTTP assertion.
@@ -802,6 +895,13 @@ jobs:
       # for the auth phase are all the script's own doing -- see its header.
       - name: scripts/live-test.sh
         run: bash scripts/live-test.sh
+
+      # rust-cache saves ~/.cargo/git after this job, and a fork's pull_request run can restore a
+      # cache written on this repository's branches. Take the private fork's source out first so
+      # no cache carries it; the next run fetches it again with the token.
+      - name: Keep the private dependency out of the cache
+        if: always()
+        run: rm -rf ~/.cargo/git/db/llama-cpp-rs-giap-* ~/.cargo/git/checkouts/llama-cpp-rs-giap-*
 
   # Packages a real .app and checks its shape. Gated to manual dispatch and
   # tags ONLY: macOS runners bill at 10x, and nothing here changes often
