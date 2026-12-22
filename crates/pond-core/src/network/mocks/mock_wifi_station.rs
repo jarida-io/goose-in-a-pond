@@ -96,7 +96,7 @@ impl MockWifiStation {
         self
     }
 
-    /// A network the OS already holds credentials for: scans mark it known, `forget` deletes it.
+    /// A network the OS already holds credentials for: scans mark it known, a forget deletes it.
     pub fn with_saved(self, ssid: &str) -> Self {
         self.saved.lock().unwrap().insert(ssid.to_string());
         self
@@ -250,6 +250,20 @@ impl WifiStation for MockWifiStation {
         }
         Ok(())
     }
+
+    async fn forget_all(&self) -> Result<(), WifiForgetError> {
+        if let Some(error) = *self.forget_error.lock().unwrap() {
+            return Err(error);
+        }
+        let saved = std::mem::take(&mut *self.saved.lock().unwrap());
+        let mut status = self.status.lock().unwrap();
+        if matches!(&status.ssid, Some(ssid) if saved.contains(ssid)) {
+            *status = NetworkStatus::disconnected();
+        }
+        drop(status);
+        self.forgotten.lock().unwrap().extend(saved);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -349,6 +363,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn forgetting_all_deletes_every_saved_network_and_the_link_on_one() {
+        let station = MockWifiStation::new().with_saved("Cafe");
+        station.connect_to("Home");
+        station.forget_all().await.unwrap();
+        assert_eq!(station.forgotten(), ["Cafe", "Home"]);
+        assert!(station.saved().is_empty());
+        assert_eq!(station.status().await, NetworkStatus::disconnected());
+        station.forget_all().await.unwrap();
+        assert_eq!(station.forgotten().len(), 2, "nothing was left to delete");
+    }
+
+    #[tokio::test]
     async fn forced_failures_and_capabilities_are_reported() {
         let station = MockWifiStation::new();
         station.fail_scans(Some(WifiScanError::NotPermitted));
@@ -357,6 +383,10 @@ mod tests {
         station.set_capabilities(WifiCapabilities::unsupported("no adapter"));
         assert_eq!(
             station.forget("Home").await,
+            Err(WifiForgetError::NotPermitted)
+        );
+        assert_eq!(
+            station.forget_all().await,
             Err(WifiForgetError::NotPermitted)
         );
         assert_eq!(station.scan().await, Err(WifiScanError::NotPermitted));

@@ -16,6 +16,6 @@ pub trait PersonalDataWipe: Send + Sync {
     async fn wipe(&self) -> Result<()>;
 
     /// Forget the saved Wi-Fi networks, where the host's Wi-Fi is the pond's to forget. Called
-    /// last, once onboarding has reopened, so a failed reset never leaves the pond off its network.
+    /// last, once onboarding has reopened and the caller is answered, since it can drop the link.
     async fn forget_networks(&self) -> Result<()>;
 }

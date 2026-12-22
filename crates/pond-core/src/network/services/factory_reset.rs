@@ -27,7 +27,7 @@ pub struct FactoryResetExport {
     pub routines: Vec<Schedule>,
 }
 
-/// Where `execute` is, in order. A fixed, known sequence — unlike a download's byte count,
+/// Where a reset is, in order. A fixed, known sequence — unlike a download's byte count,
 /// there is no meaningful percentage here, only which of these a caller has reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,7 +66,7 @@ impl FactoryResetStep {
     }
 }
 
-/// Driven port: where `execute` reports which step it has reached, for a status route to poll.
+/// Driven port: where a reset reports which step it has reached, for a status route to poll.
 /// Best-effort like the rest of `FactoryResetPorts` — a caller that never polls loses nothing.
 pub trait FactoryResetProgress: Send + Sync {
     fn report(&self, step: FactoryResetStep);
@@ -137,6 +137,35 @@ pub struct FactoryResetPorts {
     pub quiet: Option<Arc<dyn FactoryResetQuiet>>,
 }
 
+/// A reset that has reopened setup, with its last step left to the caller: forgetting the saved
+/// Wi-Fi can drop the link the caller's answer travels on, so the caller runs it once answered.
+#[must_use = "the saved Wi-Fi networks stay until `forget_wifi` runs"]
+pub struct FactoryResetReopened {
+    pub export: FactoryResetExport,
+    data_wipe: Arc<dyn PersonalDataWipe>,
+    progress: Option<Arc<dyn FactoryResetProgress>>,
+}
+
+impl FactoryResetReopened {
+    /// The reset's last step, best effort: a failure is logged and the reset still stands.
+    pub async fn forget_wifi(self) {
+        if let Some(progress) = &self.progress {
+            progress.report(FactoryResetStep::ForgettingWifi);
+        }
+        if let Err(error) = self.data_wipe.forget_networks().await {
+            tracing::warn!(error = %format!("{error:#}"), "factory reset: saved Wi-Fi networks were not forgotten");
+        }
+    }
+}
+
+impl std::fmt::Debug for FactoryResetReopened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FactoryResetReopened")
+            .field("export", &self.export)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Keeps the pond quiet until dropped, however the reset ends.
 struct Quieted(Option<Arc<dyn FactoryResetQuiet>>);
 
@@ -160,18 +189,18 @@ impl Drop for Quieted {
 pub struct FactoryResetService;
 
 impl FactoryResetService {
-    /// Runs the whole journey: refuse (name/payments) → export → pause → notify → revoke → erase
-    /// → speak → rearm → reset onboarding → forget Wi-Fi. Members are notified while their
-    /// devices still resolve. Notifying, revoking, the goodbye, the rearm and the Wi-Fi are best
-    /// effort; a failed erase or onboarding reset stops the reset there, resumes the schedules it
-    /// paused and keeps the Wi-Fi, and is returned, never reported as done. `requested_by` is the
-    /// member who asked, or `None` for the host.
+    /// Runs the journey up to reopened setup: refuse (name/payments) → export → pause → notify →
+    /// revoke → erase → speak → rearm → reset onboarding. Members are notified while their
+    /// devices still resolve. Notifying, revoking, the goodbye and the rearm are best effort; a
+    /// failed erase or onboarding reset stops the reset there, resumes the schedules it paused
+    /// and is returned, never reported as done, so its Wi-Fi is never forgotten. `requested_by`
+    /// is the member who asked, or `None` for the host.
     pub async fn execute(
         ports: &FactoryResetPorts,
         typed_pond_name: &str,
         actual_pond_name: &str,
         requested_by: Option<&str>,
-    ) -> Result<FactoryResetExport, FactoryResetError> {
+    ) -> Result<FactoryResetReopened, FactoryResetError> {
         if actual_pond_name.trim().is_empty() {
             return Err(FactoryResetRefusal::NoPondName.into());
         }
@@ -198,17 +227,18 @@ impl FactoryResetService {
         let _quiet = Quieted::start(ports.quiet.clone()).await;
         let paused = Self::pause_every_schedule(ports).await;
 
-        let finished = Self::erase_and_reopen(ports, routines).await;
-        if finished.is_err() {
-            Self::resume_schedules(ports, &paused).await;
-            return finished;
-        }
-
-        Self::report(ports, FactoryResetStep::ForgettingWifi);
-        if let Err(error) = ports.data_wipe.forget_networks().await {
-            tracing::warn!(error = %format!("{error:#}"), "factory reset: saved Wi-Fi networks were not forgotten");
-        }
-        finished
+        let export = match Self::erase_and_reopen(ports, routines).await {
+            Ok(export) => export,
+            Err(error) => {
+                Self::resume_schedules(ports, &paused).await;
+                return Err(error);
+            }
+        };
+        Ok(FactoryResetReopened {
+            export,
+            data_wipe: ports.data_wipe.clone(),
+            progress: ports.progress.clone(),
+        })
     }
 
     /// From the household notice to onboarding reopened; a step that must not fail stops it.
@@ -726,7 +756,7 @@ mod tests {
         }
     }
 
-    fn refusal(result: Result<FactoryResetExport, FactoryResetError>) -> FactoryResetRefusal {
+    fn refusal(result: Result<FactoryResetReopened, FactoryResetError>) -> FactoryResetRefusal {
         match result {
             Err(FactoryResetError::Refused(refusal)) => refusal,
             other => panic!("expected a refusal, got {other:?}"),
@@ -895,7 +925,8 @@ mod tests {
                 requested_by,
             )
             .await
-            .unwrap();
+            .unwrap()
+            .export;
 
             let mut ids: Vec<&str> = export.routines.iter().map(|t| t.id.as_str()).collect();
             ids.sort();
@@ -916,7 +947,8 @@ mod tests {
         let export =
             FactoryResetService::execute(&ports, "The Kitchen Pond", "The Kitchen Pond", None)
                 .await
-                .unwrap();
+                .unwrap()
+                .export;
 
         assert_eq!(
             export.routines.len(),
@@ -937,7 +969,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_pond_goes_quiet_before_anything_is_erased_and_forgets_wifi_last() {
+    async fn the_pond_goes_quiet_before_anything_is_erased_and_forgets_wifi_when_told() {
         let log = Arc::new(CallLog::default());
         let mut ports = happy_ports(log.clone(), vec![device("phone-1")], None).await;
         ports.scheduler = Some(Arc::new(FakeScheduler::new(
@@ -945,9 +977,10 @@ mod tests {
             vec![routine("routine-1")],
         )));
 
-        FactoryResetService::execute(&ports, "The Kitchen Pond", "The Kitchen Pond", None)
-            .await
-            .unwrap();
+        let reopened =
+            FactoryResetService::execute(&ports, "The Kitchen Pond", "The Kitchen Pond", None)
+                .await
+                .unwrap();
 
         let calls = log.calls();
         let at = |call: &str| {
@@ -959,11 +992,15 @@ mod tests {
         assert!(at("quiet.quiet") < at("scheduler.pause_task"));
         assert!(at("scheduler.pause_task") < at("handshake.revoke_device"));
         assert!(at("handshake.revoke_device") < at("data_wipe.wipe"));
-        assert!(
-            at("onboarding.reset") < at("data_wipe.forget_networks"),
-            "the pond keeps its network until setup has reopened"
-        );
+        assert!(at("data_wipe.wipe") < at("onboarding.reset"));
         assert_eq!(calls.last(), Some(&"quiet.resume"));
+        assert!(
+            !calls.contains(&"data_wipe.forget_networks"),
+            "the pond keeps its network until the caller has its answer"
+        );
+
+        reopened.forget_wifi().await;
+        assert_eq!(log.calls().last(), Some(&"data_wipe.forget_networks"));
     }
 
     #[tokio::test]
@@ -1025,7 +1062,8 @@ mod tests {
         let export =
             FactoryResetService::execute(&ports, "The Kitchen Pond", "The Kitchen Pond", None)
                 .await
-                .unwrap();
+                .unwrap()
+                .export;
 
         assert_eq!(export.routines.len(), 1);
         assert_eq!(export.routines[0].id, "routine-1");
@@ -1127,9 +1165,10 @@ mod tests {
             .unwrap();
         ports.member_notifier = Some(notifier.clone());
 
-        FactoryResetService::execute(&ports, "The Kitchen Pond", "The Kitchen Pond", None)
-            .await
-            .unwrap();
+        let _reopened =
+            FactoryResetService::execute(&ports, "The Kitchen Pond", "The Kitchen Pond", None)
+                .await
+                .unwrap();
 
         let sent = notifier.sent();
         assert_eq!(
@@ -1166,7 +1205,9 @@ mod tests {
 
         FactoryResetService::execute(&ports, "The Kitchen Pond", "The Kitchen Pond", None)
             .await
-            .unwrap();
+            .unwrap()
+            .forget_wifi()
+            .await;
 
         assert_eq!(
             progress.0.lock().unwrap().clone(),

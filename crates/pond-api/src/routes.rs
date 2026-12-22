@@ -2115,9 +2115,14 @@ async fn factory_reset_authority(
     }
 }
 
-/// Wipes the Pond's household data and reopens onboarding — the whole journey is
+/// How long a reset's answer has to leave before the pond forgets its Wi-Fi: forgetting the
+/// network the pond is on drops the link, and the answer with it, for a caller on that Wi-Fi.
+const RESET_ANSWER_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Wipes the Pond's household data and reopens onboarding — the journey is
 /// `pond_core::network::services::factory_reset::FactoryResetService::execute`; this assembles
-/// its ports from `state` and turns a refusal into the matching HTTP status.
+/// its ports from `state`, turns a refusal into the matching HTTP status, and has the saved
+/// Wi-Fi forgotten only once it has answered.
 async fn factory_reset(
     State(state): State<Arc<AppState>>,
     principal: Option<axum::Extension<pond_core::security::ports::policy::Principal>>,
@@ -2186,13 +2191,30 @@ async fn factory_reset(
 
     let typed = request.pond_name;
     let actual = settings.home_name;
+    let (answer, answer_rx) = tokio::sync::oneshot::channel();
+    // Dropped as this handler returns its answer, or with the handler if its caller hangs up.
+    let (_answering, answered) = tokio::sync::oneshot::channel::<()>();
     // Its own task: a caller that hangs up must not stop the erase halfway.
-    let reset = tokio::spawn(async move {
-        let _run = run;
-        FactoryResetService::execute(&ports, &typed, &actual, requested_by.as_deref()).await
+    tokio::spawn(async move {
+        let result =
+            FactoryResetService::execute(&ports, &typed, &actual, requested_by.as_deref()).await;
+        // The slot, and its `pond_resetting` hold on other routes, ends with the answer: the
+        // desktop reloads on it, before the Wi-Fi is forgotten.
+        drop(run);
+        match result {
+            Ok(reopened) => {
+                let _ = answer.send(Ok(reopened.export.clone()));
+                let _ = answered.await;
+                tokio::time::sleep(RESET_ANSWER_GRACE).await;
+                reopened.forget_wifi().await;
+            }
+            Err(error) => {
+                let _ = answer.send(Err(error));
+            }
+        }
     });
-    let result = reset.await.map_err(|error| {
-        tracing::error!(%error, "factory reset: the reset task ended without an answer");
+    let result = answer_rx.await.map_err(|_| {
+        tracing::error!("factory reset: the reset task ended without an answer");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": "factory_reset_failed"})),

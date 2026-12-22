@@ -376,10 +376,10 @@ log or return it, and zeroizes its copy.
   pond, notifies each member in their own language, revokes every paired device, then deletes
   every schedule and erases the household's files, the engine's sessions, the household tables of
   `pond_logs.db` and `pond_system.db` (`pond-infra/src/db.rs`) and stored secrets
-  (`SystemDataWipe`). It re-arms the setup code, reopens onboarding, and asks the Wi-Fi station
-  to forget saved networks last, which the shared station still refuses. Only shipped config (the model
-  catalog, prompt templates — `SYSTEM_KEEP_TABLES`) survives it. The rules are in
-  [api.md](../api.md#factory-reset).
+  (`SystemDataWipe`). It re-arms the setup code, reopens onboarding and answers, then has the
+  Wi-Fi station forget every saved network: NetworkManager deletes them on Linux, macOS refuses.
+  Only shipped config (the model catalog, prompt templates — `SYSTEM_KEEP_TABLES`) survives it.
+  The rules are in [api.md](../api.md#factory-reset).
 - Answered by P5e: re-provisioning a claimed pond without anyone in earshot uses
   `credential: "device"` over BLE, a CPace run keyed on the stored refresh hash, so the token is
   never sent.

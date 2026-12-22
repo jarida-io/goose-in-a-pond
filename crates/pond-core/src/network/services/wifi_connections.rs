@@ -198,6 +198,9 @@ mod tests {
         async fn forget(&self, ssid: &str) -> Result<(), WifiForgetError> {
             self.inner.forget(ssid).await
         }
+        async fn forget_all(&self) -> Result<(), WifiForgetError> {
+            self.inner.forget_all().await
+        }
     }
 
     fn passphrase(text: &str) -> WifiPassphrase {
@@ -379,6 +382,9 @@ mod tests {
         }
         async fn forget(&self, ssid: &str) -> Result<(), WifiForgetError> {
             self.0.forget(ssid).await
+        }
+        async fn forget_all(&self) -> Result<(), WifiForgetError> {
+            self.0.forget_all().await
         }
     }
 
