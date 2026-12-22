@@ -140,7 +140,7 @@ _cc_pond() {
     pid="$(systemctl --user show -p MainPID --value goose-in-a-pond.service 2>/dev/null)"
     [ "$pid" = 0 ] && pid=""
   else
-    pid="$(pgrep -f 'pond-server serve' 2>/dev/null | head -1)"
+    pid="$(pgrep -x pond-server 2>/dev/null | head -1)"
   fi
   if [ -n "$pid" ]; then
     echo "pond_pid=$pid"
