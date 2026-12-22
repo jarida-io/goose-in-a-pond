@@ -19176,6 +19176,25 @@ async fn reachable_long_task(
     }
 }
 
+/// A task whose report `member` may read. An idea-engine job has none: what it saves is the
+/// critic's machine reply, and member task lists leave such tasks out, so it is not found here.
+async fn reachable_report_task(
+    state: &Arc<AppState>,
+    member: &str,
+    id: &str,
+) -> Result<pond_core::shared::domain::long_task::LongTask, Response<axum::body::Body>> {
+    let task = reachable_long_task(state, member, id).await?;
+    if pond_core::user_data::domain::engine_job::is_engine_task(task.id()) {
+        tracing::info!(task = %task.id(), "refused the report of an idea-engine task");
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "there is no such task"})),
+        )
+            .into_response());
+    }
+    Ok(task)
+}
+
 /// `GET /api/v1/long-tasks/queue` -- every open task in the order the pond will work on them. The
 /// caller's own and the household's carry their goal and progress, so a member can choose which to
 /// stop; another member's is only a place in the line. An idea-engine job keeps its place and is
@@ -19378,7 +19397,7 @@ async fn get_long_task_report(
         )
             .into_response();
     };
-    let task = match reachable_long_task(&state, &member, &id).await {
+    let task = match reachable_report_task(&state, &member, &id).await {
         Ok(task) => task,
         Err(response) => return response,
     };
@@ -19453,7 +19472,7 @@ async fn export_long_task(
         )
             .into_response();
     };
-    let task = match reachable_long_task(&state, &member, &id).await {
+    let task = match reachable_report_task(&state, &member, &id).await {
         Ok(task) => task,
         Err(response) => return response,
     };
