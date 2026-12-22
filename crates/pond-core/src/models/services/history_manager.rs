@@ -86,6 +86,7 @@ mod tests {
             completion_tokens: None,
             reasoning_tokens: None,
             liked: None,
+            correction: None,
             note: None,
         }
     }
@@ -169,6 +170,7 @@ mod tests {
             completion_tokens: None,
             reasoning_tokens: None,
             liked: None,
+            correction: None,
             note: None,
         };
         let tool_result = SessionMessage {
@@ -180,6 +182,7 @@ mod tests {
             completion_tokens: None,
             reasoning_tokens: None,
             liked: None,
+            correction: None,
             note: None,
         };
 

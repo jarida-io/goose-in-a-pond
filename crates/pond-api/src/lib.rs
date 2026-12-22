@@ -49,6 +49,7 @@ pub mod player;
 pub mod pond_admin;
 mod questions;
 pub mod quiet_pass;
+mod reply_corrections;
 mod report_export;
 pub mod rides;
 pub mod room_voice;

@@ -1,5 +1,6 @@
 //! A conversation is read back only by its own member's devices, or by anyone when it is nobody's:
-//! another member's history and pictures read as missing, by id as much as by listing.
+//! another member's history and pictures read as missing, by id as much as by listing, and only
+//! its readers may vote on or correct its replies.
 
 use std::sync::Arc;
 
@@ -146,6 +147,17 @@ async fn pond() -> Pond {
             )
             .await
             .unwrap();
+        storage
+            .add_message(
+                session.into(),
+                SessionMessage::new(
+                    format!("{session}-m2"),
+                    session.into(),
+                    ChatMessage::assistant("Turning on the living room TV."),
+                ),
+            )
+            .await
+            .unwrap();
         if let Some(member) = owner {
             storage
                 .set_session_identity(
@@ -177,10 +189,22 @@ async fn pond() -> Pond {
 }
 
 async fn get(pond: &Pond, token: &str, uri: &str) -> (StatusCode, String) {
+    send(pond, token, "GET", uri, None).await
+}
+
+async fn send(
+    pond: &Pond,
+    token: &str,
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+) -> (StatusCode, String) {
     let request = Request::builder()
+        .method(method)
         .uri(uri)
         .header("Authorization", format!("Bearer {token}"))
-        .body(Body::empty())
+        .header("Content-Type", "application/json")
+        .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
         .unwrap();
     let response = pond.router.clone().oneshot(request).await.unwrap();
     let status = response.status();
@@ -285,4 +309,222 @@ async fn a_conversations_pictures_follow_its_messages() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = get(&p, "amina-token", &url("shared-chat", &shared_picture)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_member_votes_only_on_their_own_and_shared_conversations() {
+    let p = pond().await;
+    let vote = |session: &str| format!("/api/v1/sessions/{session}/messages/{session}-m1/feedback");
+    let liked = Some(serde_json::json!({"liked": false}));
+
+    let (status, body) = send(
+        &p,
+        "amina-token",
+        "PUT",
+        &vote("otieno-chat"),
+        liked.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let otieno = p.storage.get_messages("otieno-chat").await.unwrap();
+    assert_eq!(
+        otieno[0].liked, None,
+        "Amina's phone voted on Otieno's reply"
+    );
+
+    for session in ["amina-chat", "shared-chat"] {
+        let (status, body) = send(&p, "amina-token", "PUT", &vote(session), liked.clone()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{session}: {body}");
+    }
+}
+
+fn json_of(body: &str) -> serde_json::Value {
+    serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"))
+}
+
+async fn lessons(p: &Pond, token: &str) -> Vec<String> {
+    let (status, body) = get(p, token, "/api/v1/me/notes").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    json_of(&body)["lessons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|lesson| lesson["text"].as_str().unwrap().to_string())
+        .collect()
+}
+
+async fn correction_on(p: &Pond, token: &str, session: &str) -> serde_json::Value {
+    let (_, body) = get(p, token, &format!("/api/v1/sessions/{session}/messages")).await;
+    json_of(&body)["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == format!("{session}-m2"))
+        .map(|m| m["correction"].clone())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_correction_becomes_a_lesson_the_member_can_see_and_undo() {
+    let p = pond().await;
+    let uri = "/api/v1/sessions/amina-chat/messages/amina-chat-m2/correction";
+    let correct = |text: &str| Some(serde_json::json!({"text": text}));
+
+    let (status, body) = send(
+        &p,
+        "amina-token",
+        "PUT",
+        uri,
+        correct("not that TV, the bedroom one"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let lesson =
+        "When asked \"Amina asked about her biopsy results\": not that TV, the bedroom one";
+    assert_eq!(json_of(&body)["correction"]["lesson"]["text"], lesson);
+    assert_eq!(lessons(&p, "amina-token").await, [lesson]);
+    assert!(
+        lessons(&p, "otieno-token").await.is_empty(),
+        "Amina's lesson reached Otieno"
+    );
+    let shown = correction_on(&p, "amina-token", "amina-chat").await;
+    assert_eq!(shown["text"], "not that TV, the bedroom one");
+    assert_eq!(shown["lesson"]["text"], lesson);
+
+    // A second correction of the same reply replaces the first lesson.
+    let (status, body) = send(&p, "amina-token", "PUT", uri, correct("the bedroom TV")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let kept = lessons(&p, "amina-token").await;
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].ends_with(": the bedroom TV"), "{kept:?}");
+
+    let (status, body) = send(&p, "amina-token", "DELETE", uri, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(
+        lessons(&p, "amina-token").await.is_empty(),
+        "undo left the lesson"
+    );
+    assert!(correction_on(&p, "amina-token", "amina-chat")
+        .await
+        .is_null());
+    let messages = p.storage.get_messages("amina-chat").await.unwrap();
+    assert_eq!(
+        messages[1].liked,
+        Some(false),
+        "undo should keep the down vote"
+    );
+}
+
+#[tokio::test]
+async fn a_lesson_removed_from_the_notes_list_shows_as_gone_on_the_reply() {
+    let p = pond().await;
+    let uri = "/api/v1/sessions/amina-chat/messages/amina-chat-m2/correction";
+    let (_, body) = send(
+        &p,
+        "amina-token",
+        "PUT",
+        uri,
+        Some(serde_json::json!({"text": "the bedroom one"})),
+    )
+    .await;
+    let id = json_of(&body)["correction"]["lesson"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (status, _) = send(
+        &p,
+        "amina-token",
+        "DELETE",
+        &format!("/api/v1/me/notes/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let shown = correction_on(&p, "amina-token", "amina-chat").await;
+    assert_eq!(shown["text"], "the bedroom one");
+    assert!(shown["lesson"].is_null(), "{shown}");
+}
+
+#[tokio::test]
+async fn a_correction_on_a_shared_conversation_is_the_households_lesson() {
+    let p = pond().await;
+    let uri = "/api/v1/sessions/shared-chat/messages/shared-chat-m2/correction";
+    let (status, body) = send(
+        &p,
+        "otieno-token",
+        "PUT",
+        uri,
+        Some(serde_json::json!({"text": "the bins go out on Thursday"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for member in ["amina-token", "otieno-token"] {
+        assert_eq!(
+            lessons(&p, member).await.len(),
+            1,
+            "{member} does not see it"
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_a_reply_in_a_readable_conversation_can_be_corrected() {
+    let p = pond().await;
+    let text = Some(serde_json::json!({"text": "wrong"}));
+    let uri = |session: &str, message: &str| {
+        format!("/api/v1/sessions/{session}/messages/{message}/correction")
+    };
+
+    let (status, body) = send(
+        &p,
+        "amina-token",
+        "PUT",
+        &uri("otieno-chat", "otieno-chat-m2"),
+        text.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, _) = send(
+        &p,
+        "amina-token",
+        "DELETE",
+        &uri("otieno-chat", "otieno-chat-m2"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(lessons(&p, "otieno-token").await.is_empty());
+
+    let (status, body) = send(
+        &p,
+        "amina-token",
+        "PUT",
+        &uri("amina-chat", "amina-chat-m1"),
+        text.clone(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "a member's own words were corrected: {body}"
+    );
+    let (status, body) = send(
+        &p,
+        "amina-token",
+        "PUT",
+        &uri("amina-chat", "no-such-reply"),
+        text,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) = send(
+        &p,
+        "amina-token",
+        "PUT",
+        &uri("amina-chat", "amina-chat-m2"),
+        Some(serde_json::json!({"text": "  "})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }

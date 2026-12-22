@@ -27,6 +27,7 @@ import { WaitingLine } from "../components/WaitingLine";
 import { ThinkingPlaceholder } from "../components/ThinkingPlaceholder";
 import { ThinkingDisclosure } from "../hub/views/chat/ThinkingDisclosure";
 import { StepsDisclosure } from "../hub/views/chat/StepsDisclosure";
+import { CorrectionBox, LearntLine } from "../hub/views/chat/ReplyCorrectionView";
 import { AttachmentTray } from "../components/AttachmentTray";
 import { ComposerMenu } from "../components/ComposerMenu";
 import { sendsMessage, useEnterSends } from "../hub/state/enterSendsStore";
@@ -109,6 +110,7 @@ export function Chat() {
   const [attachError, setAttachError]             = useState<string | null>(null);
   // Which user message (by local id) is being edited inline, if any.
   const [editingId, setEditingId]                 = useState<number | null>(null);
+  const [correctingId, setCorrectingId]           = useState<number | null>(null);
   const [editText, setEditText]                   = useState("");
   // Fail open: attaching is disabled only once the model is confirmed to lack vision.
   const [visionCapable, setVisionCapable]         = useState(true);
@@ -539,10 +541,26 @@ export function Chat() {
     const prevLiked = msg.liked ?? null;
     const next = prevLiked === liked ? null : liked;
     patchMessage(msg.id, { liked: next });
+    setCorrectingId(next === false && !msg.correction ? msg.id : null);
     api.setMessageFeedback(sessionId, backendId, next).catch((e) => {
       console.error("Failed to save feedback:", e);
       patchMessage(msg.id, { liked: prevLiked });
     });
+  }, []);
+
+  const correctReply = useCallback(async (msg: Message, text: string) => {
+    const sessionId = getChatRun().sessionId;
+    if (!msg.backendId || !sessionId) return;
+    const { correction } = await api.correctReply(sessionId, msg.backendId, text);
+    patchMessage(msg.id, { correction, liked: false });
+    setCorrectingId(null);
+  }, []);
+
+  const undoCorrection = useCallback(async (msg: Message) => {
+    const sessionId = getChatRun().sessionId;
+    if (!msg.backendId || !sessionId) return;
+    await api.undoReplyCorrection(sessionId, msg.backendId);
+    patchMessage(msg.id, { correction: null });
   }, []);
 
   // State, so the greeting is picked once per conversation, not reshuffled on every render.
@@ -897,13 +915,20 @@ export function Chat() {
                     <button
                       type="button"
                       className={`ch-bubble__action${msg.liked === false ? " ch-bubble__action--disliked" : ""}`}
-                      title="Bad response — exclude from training"
+                      title="Bad response — exclude from training, and tell Goose what was wrong"
                       disabled={!msg.backendId}
                       onClick={() => setFeedback(msg, false)}
                     >
                       <ThumbsDown size={13} aria-hidden />
                     </button>
                   </div>
+                )}
+                {msg.role === "agent" && !msg.streaming && msg.backendId && (
+                  msg.correction ? (
+                    <LearntLine correction={msg.correction} onUndo={() => undoCorrection(msg)} />
+                  ) : correctingId === msg.id ? (
+                    <CorrectionBox onTeach={(text) => correctReply(msg, text)} onClose={() => setCorrectingId(null)} />
+                  ) : null
                 )}
                 {/* Model role + token meta */}
                 {msg.role === "agent" && msg.modelRole && !msg.streaming && (

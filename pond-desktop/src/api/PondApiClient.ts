@@ -131,6 +131,7 @@ import {
   type Specialist,
   type SpecialistId,
   type Intention,
+  type ReplyCorrection,
 } from "./types";
 import { filenameFromDisposition } from "../lib/saveFile";
 import { voiceTitle } from "../voice/voiceCatalogue";
@@ -1747,6 +1748,7 @@ export class PondApiClient {
               thinking: m.thinking as SessionMessage["thinking"],
               transient: m.transient === true ? true : undefined,
               liked: m.liked as boolean | null | undefined,
+              correction: m.correction as ReplyCorrection | undefined,
               note: m.note as SessionMessage["note"],
             }) satisfies Record<keyof SessionMessage, unknown>,
         );
@@ -1811,6 +1813,25 @@ export class PondApiClient {
     return this.put(
       `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/feedback`,
       { liked },
+    );
+  }
+
+  /** Correct a reply in one line; Goose keeps it as a lesson, replacing an earlier one. */
+  correctReply(
+    sessionId: string,
+    messageId: string,
+    text: string,
+  ): Promise<{ correction: ReplyCorrection }> {
+    return this.put(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/correction`,
+      { text },
+    );
+  }
+
+  /** Undo a reply's correction, taking away the lesson Goose kept. The vote stays. */
+  undoReplyCorrection(sessionId: string, messageId: string): Promise<void> {
+    return this.del(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/correction`,
     );
   }
 

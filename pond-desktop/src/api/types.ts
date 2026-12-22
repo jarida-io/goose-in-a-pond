@@ -1790,8 +1790,16 @@ export interface SessionMessage {
   transient?: boolean;
   /** Training-feedback vote: true keeps it as training data, false excludes it, null = no vote. */
   liked?: boolean | null;
+  /** The one-line correction a member gave this reply. */
+  correction?: ReplyCorrection;
   /** Where the message came from, what it set up, or an offer it makes. */
   note?: MessageNote;
+}
+
+/** A correction of a reply, and the lesson Goose kept from it; `lesson` is absent once it is gone. */
+export interface ReplyCorrection {
+  text: string;
+  lesson?: { id: string; text: string };
 }
 
 // ── HuggingFace / Model Download ──────────────────────────────

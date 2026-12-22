@@ -542,6 +542,7 @@ impl Agent for PondAgent {
                         completion_tokens: None,
                         reasoning_tokens: None,
                         liked: None,
+                        correction: None,
                         note: None,
                     };
                     if let Err(e) = storage_ref
