@@ -14,7 +14,7 @@ paired it uses HTTPS on the LAN at home and the same HTTPS inside an embedded
 WireGuard tunnel away from home. TLS terminates on the Pond; no cloud service holds
 its private key.
 
-Both ends embed a userspace Tailscale node (tsnet, `tailscale.com` v1.104.2 pinned in
+Both ends embed a userspace Tailscale node (tsnet, `tailscale.com` v1.106.4 pinned in
 `native/pondnet/go.mod`, built with Go 1.27.5). v1.104.2 and Go 1.27.5 are the floor:
 earlier builds trust the leaked eMudhra intermediates (TS-2026-013, CVE-2026-111943,
 GO-2026-6809) when the node fetches the coordinator's key over HTTPS, and Go before 1.27.4 has
