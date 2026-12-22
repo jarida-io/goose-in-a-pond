@@ -1,5 +1,9 @@
-//! Keeps one capture pipeline matched to the stored settings: starts it, restarts it when a
-//! capture setting changes or the stream dies, and stops it when vision or camera consent is off.
+//! Keeps a capture pipeline per camera matched to the stored settings: starts it, restarts it
+//! when a capture setting changes or the stream dies, and stops it when vision or camera consent
+//! is off. The main camera (`vision_camera_url`, else one discovered) owns the vision status;
+//! each of `vision_extra_cameras` runs beside it and stops when it leaves the list.
+
+use std::collections::HashMap;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -130,6 +134,41 @@ pub fn desired_capture(
         source,
         source_kind,
         camera_id: policy::camera_id(settings),
+        fps: policy::clamp_fps(settings.vision_fps),
+        motion_threshold: policy::clamp_motion_threshold(settings.vision_motion_threshold),
+    })
+}
+
+/// Which camera a supervisor loop keeps running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CameraSlot {
+    /// `vision_camera_url`, else a discovered camera; it alone reports the vision status.
+    Main,
+    /// One of `vision_extra_cameras`, by its id.
+    Extra(String),
+}
+
+/// What the settings ask of extra camera `id`: [`DesiredCapture::NoCamera`] once it has left the
+/// list. Consent and the vision switch govern it as they do the main camera; it shares the main
+/// camera's frame rate and motion sensitivity.
+pub(crate) fn desired_extra_capture(settings: &Settings, id: &str) -> DesiredCapture {
+    if !settings.cameras_enabled {
+        return DesiredCapture::ConsentOff;
+    }
+    if !settings.vision_enabled {
+        return DesiredCapture::VisionOff;
+    }
+    let extras = policy::normalize_extra_cameras(
+        &settings.vision_extra_cameras,
+        &policy::camera_id(settings),
+    );
+    let Some(camera) = extras.into_iter().find(|c| c.id == id) else {
+        return DesiredCapture::NoCamera;
+    };
+    DesiredCapture::Capture(CaptureSpec {
+        source: camera.url,
+        source_kind: SourceKind::Configured,
+        camera_id: camera.id,
         fps: policy::clamp_fps(settings.vision_fps),
         motion_threshold: policy::clamp_motion_threshold(settings.vision_motion_threshold),
     })
@@ -304,11 +343,55 @@ impl VisionSupervisor {
         self
     }
 
-    /// Runs for the life of the process.
+    /// Runs for the life of the process: the main camera here, each extra camera in its own task.
     pub async fn run(self) {
         let classifier_available = self.classifier.is_some();
         self.registry
             .update_status(|s| s.classifier_available = classifier_available);
+        let me = Arc::new(self);
+        tokio::spawn(me.clone().keep_extras_running());
+        me.run_slot(CameraSlot::Main).await;
+    }
+
+    /// Starts a loop for each extra camera the settings list that has none; a loop ends itself
+    /// when its camera leaves the list or vision or consent goes off.
+    async fn keep_extras_running(self: Arc<Self>) {
+        let mut running: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
+        loop {
+            running.retain(|_, task| !task.is_finished());
+            if let Ok(settings) = self.settings.get().await {
+                if settings.cameras_enabled && settings.vision_enabled {
+                    let main = policy::camera_id(&settings);
+                    for camera in
+                        policy::normalize_extra_cameras(&settings.vision_extra_cameras, &main)
+                    {
+                        if running.contains_key(&camera.id) {
+                            continue;
+                        }
+                        let me = self.clone();
+                        let slot = CameraSlot::Extra(camera.id.clone());
+                        running.insert(
+                            camera.id,
+                            tokio::spawn(async move { me.run_slot(slot).await }),
+                        );
+                    }
+                }
+            }
+            self.wait_for_settings().await;
+        }
+    }
+
+    fn desired_for(&self, settings: &Settings, slot: &CameraSlot) -> DesiredCapture {
+        match slot {
+            CameraSlot::Main => desired_capture(settings, || (self.discover)()),
+            CameraSlot::Extra(id) => desired_extra_capture(settings, id),
+        }
+    }
+
+    /// Keeps one camera's pipeline running; returns only for an extra camera that is no longer
+    /// wanted.
+    async fn run_slot(&self, slot: CameraSlot) {
+        let main = slot == CameraSlot::Main;
         let mut backoff = self.timing.backoff_min;
 
         loop {
@@ -316,10 +399,15 @@ impl VisionSupervisor {
                 self.wait_for_settings().await;
                 continue;
             };
-            let desired = desired_capture(&settings, || (self.discover)());
+            let desired = self.desired_for(&settings, &slot);
             let spec = match desired {
                 DesiredCapture::Capture(spec) => spec,
                 idle => {
+                    if let CameraSlot::Extra(id) = &slot {
+                        tracing::info!(camera = %id, "vision supervisor stopped an extra camera");
+                        self.registry.clear_camera(id);
+                        return;
+                    }
                     self.mark_idle(&idle, &settings);
                     backoff = self.timing.backoff_min;
                     self.wait_for_settings().await;
@@ -327,11 +415,13 @@ impl VisionSupervisor {
                 }
             };
 
-            self.mark_starting(&spec);
+            if main {
+                self.mark_starting(&spec);
+            }
             let shown = redact_source(&spec.source);
             let opened = tokio::select! {
                 opened = (self.open_source)(spec.capture_config()) => opened,
-                change = self.watch_for_change(&spec) => {
+                change = self.watch_for_change(&spec, &slot) => {
                     self.log_change(&spec, change);
                     backoff = self.timing.backoff_min;
                     continue;
@@ -345,8 +435,10 @@ impl VisionSupervisor {
                 Err(e) => {
                     let error = format!("{e:#}");
                     tracing::warn!(camera = %spec.camera_id, source = %shown, %error, retry_in = ?backoff, "camera unavailable; retrying");
-                    self.mark_reconnecting(error);
-                    match self.wait_out(backoff, &spec).await {
+                    if main {
+                        self.mark_reconnecting(error);
+                    }
+                    match self.wait_out(backoff, &spec, &slot).await {
                         Some(change) => self.log_change(&spec, change),
                         None => backoff = (backoff * 2).min(self.timing.backoff_max),
                     }
@@ -354,7 +446,9 @@ impl VisionSupervisor {
                 }
             };
 
-            self.registry.update_status(|s| s.capture = Some(capture));
+            if main {
+                self.registry.update_status(|s| s.capture = Some(capture));
+            }
             tracing::info!(camera = %spec.camera_id, source = %shown, fps = spec.fps, capture = capture.as_str(), "vision supervisor started the camera pipeline");
             let started = Utc::now();
             let outcome = tokio::select! {
@@ -367,16 +461,18 @@ impl VisionSupervisor {
                     &self.registry,
                     spec.pipeline_config(self.snapshots.clone(), self.parcel_judge.clone()),
                 ) => RunOutcome::Ended(ended),
-                change = self.watch_for_change(&spec) => RunOutcome::Changed(change),
+                change = self.watch_for_change(&spec, &slot) => RunOutcome::Changed(change),
             };
             // The next open of the same camera would find it still held.
             source.close().await;
-            self.registry.update_status(|s| s.capture = None);
+            if main {
+                self.registry.update_status(|s| s.capture = None);
+            }
 
             match outcome {
                 RunOutcome::Changed(change) => {
                     self.log_change(&spec, change);
-                    if change.restarts() {
+                    if main && change.restarts() {
                         self.registry.update_status(|s| s.restarts += 1);
                     }
                     backoff = self.timing.backoff_min;
@@ -394,9 +490,11 @@ impl VisionSupervisor {
                         Err(e) => format!("{e:#}"),
                     };
                     tracing::warn!(camera = %spec.camera_id, source = %shown, %error, retry_in = ?backoff, "camera stream stopped; vision supervisor will reconnect");
-                    self.mark_reconnecting(error);
-                    self.registry.update_status(|s| s.restarts += 1);
-                    match self.wait_out(backoff, &spec).await {
+                    if main {
+                        self.mark_reconnecting(error);
+                        self.registry.update_status(|s| s.restarts += 1);
+                    }
+                    match self.wait_out(backoff, &spec, &slot).await {
                         Some(change) => self.log_change(&spec, change),
                         None if !produced => backoff = (backoff * 2).min(self.timing.backoff_max),
                         None => {}
@@ -453,13 +551,13 @@ impl VisionSupervisor {
     }
 
     /// Returns the first settings change that affects `running`; never returns otherwise.
-    async fn watch_for_change(&self, running: &CaptureSpec) -> CaptureChange {
+    async fn watch_for_change(&self, running: &CaptureSpec, slot: &CameraSlot) -> CaptureChange {
         loop {
             self.wait_for_settings().await;
             let Some(settings) = self.read_settings().await else {
                 continue;
             };
-            let desired = desired_capture(&settings, || (self.discover)());
+            let desired = self.desired_for(&settings, slot);
             if let Some(change) = capture_change(running, &desired) {
                 return change;
             }
@@ -467,10 +565,15 @@ impl VisionSupervisor {
     }
 
     /// Sleeps `backoff`, cut short by a settings change that affects `spec`.
-    async fn wait_out(&self, backoff: Duration, spec: &CaptureSpec) -> Option<CaptureChange> {
+    async fn wait_out(
+        &self,
+        backoff: Duration,
+        spec: &CaptureSpec,
+        slot: &CameraSlot,
+    ) -> Option<CaptureChange> {
         tokio::select! {
             _ = tokio::time::sleep(backoff) => None,
-            change = self.watch_for_change(spec) => Some(change),
+            change = self.watch_for_change(spec, slot) => Some(change),
         }
     }
 
@@ -741,6 +844,90 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("timed out waiting for: {what}");
+    }
+
+    fn with_gate(settings: Settings, url: &str) -> Settings {
+        Settings {
+            vision_extra_cameras: vec![policy::CameraSource {
+                id: "gate".into(),
+                url: url.into(),
+                audio_url: String::new(),
+                listen_for_deliveries: false,
+            }],
+            ..settings
+        }
+    }
+
+    #[test]
+    fn an_extra_camera_obeys_consent_and_goes_when_it_leaves_the_list() {
+        match desired_extra_capture(&with_gate(enabled(), "/dev/video2"), "gate") {
+            DesiredCapture::Capture(spec) => {
+                assert_eq!(spec.camera_id, "gate");
+                assert_eq!(spec.source, "/dev/video2");
+                assert_eq!(spec.source_kind, SourceKind::Configured);
+            }
+            other => panic!("expected a capture, got {other:?}"),
+        }
+        let off = Settings {
+            cameras_enabled: false,
+            ..with_gate(enabled(), "/dev/video2")
+        };
+        assert_eq!(
+            desired_extra_capture(&off, "gate"),
+            DesiredCapture::ConsentOff
+        );
+        assert_eq!(
+            desired_extra_capture(&enabled(), "gate"),
+            DesiredCapture::NoCamera
+        );
+    }
+
+    #[tokio::test]
+    async fn extra_cameras_run_beside_the_main_one_and_stop_when_removed() {
+        let settings = Arc::new(MockSettingsRepository::new());
+        settings
+            .update(&with_gate(enabled(), "/dev/video2"))
+            .await
+            .unwrap();
+        let registry = LiveCameraRegistry::new();
+        let sources = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = sources.clone();
+        let supervisor = VisionSupervisor::new(
+            settings.clone(),
+            Arc::new(MockCameraStorage::new()),
+            Arc::new(InProcessEventBus::new()),
+            registry.clone(),
+        )
+        .with_timing(fast())
+        .with_discovery(Arc::new(|| None))
+        .with_source_opener(Arc::new(move |cfg| {
+            seen.lock().unwrap().push(cfg.input.clone());
+            open_as(EndlessSource, CapturePath::Software)
+        }));
+        let task = tokio::spawn(supervisor.run());
+
+        wait_until("both live", || {
+            registry.is_live("porch") && registry.is_live("gate")
+        })
+        .await;
+        assert_eq!(
+            registry.status().camera_id.as_deref(),
+            Some("porch"),
+            "the main camera keeps the status"
+        );
+
+        settings.update(&enabled()).await.unwrap();
+        wait_until("gate gone", || !registry.is_live("gate")).await;
+        assert!(registry.is_live("porch"));
+        assert!(sources.lock().unwrap().contains(&"/dev/video2".to_string()));
+
+        // Back on the list, it starts again.
+        settings
+            .update(&with_gate(enabled(), "/dev/video2"))
+            .await
+            .unwrap();
+        wait_until("gate back", || registry.is_live("gate")).await;
+        task.abort();
     }
 
     #[tokio::test]

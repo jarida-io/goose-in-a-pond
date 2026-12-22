@@ -777,6 +777,9 @@ pub async fn run_vision_pipeline(
                             }
                         }
                     }
+                    if people.tracker.confirmed().next().is_some() {
+                        registry.note_person_in_view(&cfg.camera_id);
+                    }
                     let candidates: Vec<_> = objects
                         .iter()
                         .filter(|o| o.label == PACKAGE && o.confidence >= min_classifier_conf)
@@ -2074,6 +2077,29 @@ mod tests {
             "the same person"
         );
         assert_eq!(face.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// Runs `seeing` over someone arriving and says when the registry last had a person in view.
+    async fn person_seen_after(seeing: &[(&str, f32)]) -> Option<std::time::Instant> {
+        let registry = LiveCameraRegistry::new();
+        run_vision_pipeline(
+            &mut HardwareFrames::someone_arrives(4),
+            Some(Locator::seeing(seeing)),
+            None,
+            Arc::new(MockCameraStorage::new()),
+            Arc::new(InProcessEventBus::new()),
+            &registry,
+            no_cooldown(),
+        )
+        .await
+        .unwrap();
+        registry.person_seen_at("backyard-cam")
+    }
+
+    #[tokio::test]
+    async fn a_person_in_view_is_noted_on_every_pass_for_the_doorstep_ear() {
+        assert!(person_seen_after(&[("person", 0.1)]).await.is_some());
+        assert!(person_seen_after(&[]).await.is_none());
     }
 
     #[tokio::test]

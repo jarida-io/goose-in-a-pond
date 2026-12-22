@@ -225,6 +225,20 @@ impl SettingsRepository for SqliteSettingsRepository {
             }
         );
         upsert!(
+            "vision_listen_for_deliveries",
+            if settings.vision_listen_for_deliveries {
+                "true"
+            } else {
+                "false"
+            }
+        );
+        upsert!("vision_audio_url", &settings.vision_audio_url);
+        upsert!(
+            "vision_extra_cameras",
+            serde_json::to_string(&settings.vision_extra_cameras)
+                .unwrap_or_else(|_| "[]".to_string())
+        );
+        upsert!(
             "vision_event_types",
             serde_json::to_string(&settings.vision_event_types)
                 .unwrap_or_else(|_| "[]".to_string())
@@ -1079,6 +1093,13 @@ fn apply_key(s: &mut Settings, key: &str, value: &str) {
         }
         "vision_face_recognition_enabled" => s.vision_face_recognition_enabled = value == "true",
         "vision_face_on_motion" => s.vision_face_on_motion = value == "true",
+        "vision_listen_for_deliveries" => s.vision_listen_for_deliveries = value == "true",
+        "vision_audio_url" => s.vision_audio_url = value.to_string(),
+        "vision_extra_cameras" => {
+            if let Ok(v) = serde_json::from_str(value) {
+                s.vision_extra_cameras = v;
+            }
+        }
         "vision_event_types" => {
             if let Ok(v) = serde_json::from_str::<Vec<String>>(value) {
                 s.vision_event_types = v;
@@ -1506,8 +1527,18 @@ mod tests {
         let base = serde_json::to_value(repo.get().await.unwrap()).unwrap();
 
         let mut probe = base.clone();
-        for (_k, v) in probe.as_object_mut().unwrap().iter_mut() {
-            *v = perturb(v);
+        for (k, v) in probe.as_object_mut().unwrap().iter_mut() {
+            // A list of structs: a list of strings would not deserialize.
+            *v = if k == "vision_extra_cameras" {
+                serde_json::json!([{
+                    "id": "probe-cam",
+                    "url": "rtsp://probe",
+                    "audio_url": "alsa:probe",
+                    "listen_for_deliveries": true
+                }])
+            } else {
+                perturb(v)
+            };
         }
         let probe_settings: Settings = serde_json::from_value(probe.clone())
             .expect("perturbed settings must still deserialize");

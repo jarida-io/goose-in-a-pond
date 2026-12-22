@@ -68,6 +68,12 @@ describe("describeEvent", () => {
       .toBe("Temperature reading from living room: 21.5 C");
     expect(title("camera.event", { camera_id: "front_door", event_type: "motion" }))
       .toBe("The front door camera noticed motion");
+    expect(title("camera.event", { camera_id: "c920", event_type: "package_removed" }))
+      .toBe("The c920 camera noticed a package being taken away");
+    expect(title("camera.event", { camera_id: "camera_1", event_type: "delivery_speech" }))
+      .toBe("The camera 1 camera noticed someone announcing a delivery");
+    expect(title("camera.event", { camera_id: "gate", event_type: "new_kind" }))
+      .toBe("The gate camera noticed new kind");
     expect(title("device.state_changed", { device_id: "hall-lamp", key: "power" }))
       .toBe("Hall lamp changed its power");
     expect(title("presence.profile", { transition: "arrived", source: "phone" })).toBe("Someone arrived home");

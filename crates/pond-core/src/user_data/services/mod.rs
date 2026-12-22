@@ -5,6 +5,7 @@ pub mod capture_reading;
 pub mod cards;
 pub mod condition_events;
 pub mod consolidation_schedule;
+pub mod delivery_speech;
 pub mod device_edit;
 pub mod dont_list;
 pub mod engine;

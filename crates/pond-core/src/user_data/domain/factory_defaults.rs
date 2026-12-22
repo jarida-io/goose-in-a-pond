@@ -114,6 +114,7 @@ pub(super) const EXPECTED_KEYS: &[&str] = &[
     "vision_classifier_model",
     "vision_face_recognition_enabled",
     "vision_face_on_motion",
+    "vision_listen_for_deliveries",
     "picture_support_download_enabled",
     "matter_ws_url",
     "matter_ble_enabled",
