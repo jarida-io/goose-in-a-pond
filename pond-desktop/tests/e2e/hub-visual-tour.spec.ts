@@ -216,10 +216,12 @@ test("Hub interaction smoke — tile toggle + routine run + bell shortcut", asyn
   console.log(`TILE_TOGGLE: before="${beforeStatus}" after="${afterStatus}"`);
   await page.screenshot({ path: "/tmp/hub-tour/interact_tile_after.png" });
 
-  // Bell in the shell bar → notifications
+  // Bell in the shell bar → its popover → the full notifications page
   const bellInRail = page.locator('[aria-label*="Notifications" i]');
   if (await bellInRail.count() > 0) {
     await bellInRail.first().click();
+    await expect(page.locator(".npop__title")).toContainText(/notif/i, { timeout: 5_000 });
+    await page.getByRole("button", { name: "See all notifications" }).click();
     await expect(page.locator(".nfeed__title, .view-title").first()).toContainText(/notif/i, { timeout: 5_000 });
     await page.screenshot({ path: "/tmp/hub-tour/interact_notifications.png" });
   }

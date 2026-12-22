@@ -97,6 +97,9 @@
   overflow-y: auto;
   padding: var(--space-5) var(--space-8) var(--space-16);
 }
+/* Any page with a width cap sits in the middle of the window, not against its left edge;
+   full-bleed pages (chat, canvas, Home) have no cap and are unaffected. */
+.app-content > * { margin-inline: auto; }
 .app-content::-webkit-scrollbar { width: 8px; }
 .app-content::-webkit-scrollbar-thumb { background: var(--grey-200); border-radius: 8px; }
 
@@ -134,7 +137,10 @@
 .mem-header__sep { width: 1px; height: 16px; background: var(--grey-200); flex-shrink: 0; }
 
 /* ─── Generic screen + cards ─── */
-.screen { display: flex; flex-direction: column; gap: 20px; max-width: 880px; }
+.screen {
+  display: flex; flex-direction: column; gap: 20px;
+  width: 100%; max-width: var(--page-max-width); margin-inline: auto;
+}
 
 /* ── Card system overrides — HeroUI defaults zero padding, wrong radius ── */
 .giap-card,
