@@ -24,6 +24,8 @@ pub struct VisionBusConfig {
     pub face_detection_enabled: bool,
     pub face_on_motion: bool,
     pub enabled_event_types: Vec<String>,
+    /// When parcels are announced: in daylight at the house (`daylight`).
+    pub daylight: pond_core::user_data::domain::daylight::Daylight,
 }
 
 impl Default for VisionBusConfig {
@@ -44,6 +46,11 @@ impl VisionBusConfig {
             face_detection_enabled: s.vision_face_recognition_enabled,
             face_on_motion: s.vision_face_on_motion,
             enabled_event_types: policy::normalize_event_types(&s.vision_event_types),
+            daylight: pond_core::user_data::domain::daylight::Daylight::from_home(
+                s.weather_latitude,
+                s.weather_longitude,
+                &s.timezone,
+            ),
         }
     }
 

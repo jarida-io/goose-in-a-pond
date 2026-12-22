@@ -367,7 +367,22 @@ async fn announce_sightings(
     cfg: &VisionPipelineConfig,
 ) -> bool {
     let mut recorded = false;
+    // Parcels are not delivered in the dark, and a night picture throws up shapes that are not
+    // there: after dark a parcel is logged, never announced.
+    let daylight = registry.bus_config().daylight.is_daylight(at.captured_at);
     for sighting in sightings {
+        if !daylight {
+            match &sighting {
+                Sighting::Left { source, id, .. } => {
+                    tracing::info!(camera = %cfg.camera_id, parcel = id, source = source.as_str(), "a parcel seen after dark; not announced");
+                }
+                Sighting::Removed { source, id } => {
+                    announced.retain(|a| !(a.source == *source && a.id == *id));
+                    tracing::info!(camera = %cfg.camera_id, parcel = id, source = source.as_str(), "a parcel gone after dark; not announced");
+                }
+            }
+            continue;
+        }
         let (event_type, confidence, extra) = match sighting {
             Sighting::Left {
                 source,
@@ -2221,6 +2236,18 @@ mod tests {
             registry: LiveCameraRegistry,
             cfg: VisionPipelineConfig,
             announced: Vec<Announced>,
+            /// When the frames are taken. The registry's default settings name no home, so
+            /// daylight is 06:00 to 19:00 UTC: a fixed morning keeps the tests off the clock.
+            at: DateTime<Utc>,
+        }
+
+        const MORNING: &str = "2026-12-17T10:00:00Z";
+        const NIGHT: &str = "2026-12-17T23:00:00Z";
+
+        fn utc(rfc3339: &str) -> DateTime<Utc> {
+            DateTime::parse_from_rfc3339(rfc3339)
+                .unwrap()
+                .with_timezone(&Utc)
         }
 
         impl Stage {
@@ -2234,13 +2261,14 @@ mod tests {
                         ..VisionPipelineConfig::default()
                     },
                     announced: Vec::new(),
+                    at: utc(MORNING),
                 }
             }
 
             async fn see(&mut self, sightings: Vec<Sighting>) -> bool {
                 let at = FrameAt {
                     jpeg: Some(b"jpeg".as_slice()),
-                    captured_at: Utc::now(),
+                    captured_at: self.at,
                     changed_fraction: None,
                     classify_ms: 0,
                 };
@@ -2270,6 +2298,37 @@ mod tests {
                     })
                     .collect()
             }
+        }
+
+        #[tokio::test]
+        async fn after_dark_a_parcel_is_neither_announced_nor_reported_taken() {
+            let judge = Arc::new(FixedParcelJudge::new(ParcelVerdict::Parcel("a box".into())));
+            let mut stage = Stage::new(Some(judge.clone()));
+            assert!(
+                stage.see(vec![left(ParcelSource::Scene, 1, 0.5)]).await,
+                "by day"
+            );
+            stage.at = utc(NIGHT);
+            assert!(!stage.see(vec![left(ParcelSource::Scene, 2, 0.5)]).await);
+            assert_eq!(
+                judge.looked(),
+                1,
+                "a night sighting is not even shown to the picture model"
+            );
+            assert!(
+                !stage
+                    .see(vec![Sighting::Removed {
+                        source: ParcelSource::Scene,
+                        id: 1,
+                    }])
+                    .await
+            );
+            assert!(
+                stage.announced.is_empty(),
+                "the morning's parcel is forgotten once gone"
+            );
+            let kinds: Vec<String> = stage.events().await.into_iter().map(|(k, _)| k).collect();
+            assert_eq!(kinds, vec!["package"], "only the morning's arrival");
         }
 
         #[tokio::test]
