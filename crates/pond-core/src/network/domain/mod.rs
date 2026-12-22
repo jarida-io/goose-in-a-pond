@@ -4,6 +4,7 @@ pub mod credential;
 pub mod discriminator;
 pub mod factory_reset_phrases;
 pub mod interface;
+pub mod light_ring;
 pub mod peripheral;
 pub mod pond_advert;
 pub mod pond_status;
