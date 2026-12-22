@@ -29,8 +29,8 @@ zeroize = "1"
 
 # The radio stacks, one table per OS, so neither adapter's dependencies reach the other's build.
 [target.'cfg(target_os = "linux")'.dependencies]
-# BlueZ's GATT server and advertising over D-Bus; links libdbus, so builds need libdbus-1-dev.
-bluer = { version = "0.17.4", features = ["bluetoothd"] }
+# BlueZ's GATT server, advertising and RFCOMM profile over D-Bus; links libdbus, so builds need libdbus-1-dev.
+bluer = { version = "0.17.4", features = ["bluetoothd", "rfcomm"] }
 futures = { workspace = true }
 # NetworkManager over D-Bus. async-io, not tokio: notify-rust shares this zbus and calls its
 # blocking API from inside tokio, which zbus's tokio mode would turn into a nested-runtime panic.
