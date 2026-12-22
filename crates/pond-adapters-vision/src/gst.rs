@@ -25,6 +25,11 @@ pub const ANALYSIS_WIDTH: u32 = 416;
 /// checks at most this often, and only while something moves or a person is being followed.
 pub const ANALYSIS_FPS: u32 = 5;
 
+/// NVJPG quality for the live picture it encodes. A C920's own JPEGs are ~95 KB at 640x360,
+/// which a phone showing the stream could turn into pictures only ~9 times a second; at this
+/// quality the same picture is about a third of that, for a hardware block that is otherwise idle.
+const LIVE_JPEG_QUALITY: u32 = 75;
+
 /// RTSP jitter buffer; gst's 2 s default would delay every event by that much.
 const RTSP_LATENCY_MS: u32 = 200;
 
@@ -214,9 +219,15 @@ impl HardwareHead {
         needed
     }
 
-    /// The camera's own JPEG is the live picture; every other head encodes one with NVJPG.
-    fn passes_jpeg_through(&self) -> bool {
+    /// Whether the head delivers JPEGs, which one decode feeds to the luma and the detector.
+    fn sends_jpeg(&self) -> bool {
         matches!(self, Self::MjpegCamera { .. } | Self::NetworkMjpeg { .. })
+    }
+
+    /// A network MJPEG camera's own JPEG is the live picture; every other head's is encoded by
+    /// NVJPG at [`LIVE_JPEG_QUALITY`], a USB camera's too, whose own JPEGs are far larger.
+    fn passes_jpeg_through(&self) -> bool {
+        matches!(self, Self::NetworkMjpeg { .. })
     }
 
     /// What the logs call this head; credentials never appear.
@@ -422,8 +433,8 @@ pub fn pipeline_args(
         "video/x-raw,format=RGBA,width={},height={}",
         analysis.0, analysis.1
     );
-    // The luma and the detector's picture share one decode of a camera's JPEG.
-    let decoded = if head.passes_jpeg_through() {
+    // The luma, the detector's picture and an encoded live picture share one decode of a JPEG.
+    let decoded = if head.sends_jpeg() {
         push(&mut a, &["t.", "!"]);
         push(&mut a, &QUEUE);
         push(&mut a, &["!"]);
@@ -460,16 +471,28 @@ pub fn pipeline_args(
         ],
     );
 
-    push(&mut a, &["t.", "!"]);
-    push(&mut a, &QUEUE);
-    if !head.passes_jpeg_through() {
+    if head.passes_jpeg_through() {
+        push(&mut a, &["t.", "!"]);
+        push(&mut a, &QUEUE);
+    } else {
         let live_caps = format!(
             "video/x-raw(memory:NVMM),format=I420,width={},height={}",
             live.0, live.1
         );
+        let quality = format!("quality={LIVE_JPEG_QUALITY}");
+        push(&mut a, &[decoded, "!"]);
+        push(&mut a, &QUEUE);
         push(
             &mut a,
-            &["!", "nvvidconv", "!", &live_caps, "!", "nvjpegenc"],
+            &[
+                "!",
+                "nvvidconv",
+                "!",
+                &live_caps,
+                "!",
+                "nvjpegenc",
+                &quality,
+            ],
         );
     }
     push(&mut a, &["!", "mux."]);
@@ -588,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn a_usb_camera_passes_its_jpeg_through_and_nvjpg_decodes_the_luma() {
+    fn a_usb_cameras_jpeg_is_decoded_once_and_nvjpg_encodes_a_smaller_live_picture() {
         let head = HardwareHead::MjpegCamera {
             device: "/dev/video0".into(),
             width: 640,
@@ -605,7 +628,8 @@ mod tests {
              d. ! queue max-size-buffers=1 leaky=downstream ! nvvidconv \
              ! video/x-raw,format=RGBA,width=416,height=234 \
              ! multipartmux boundary=giapframe ! fdsink fd=0 sync=false \
-             t. ! queue max-size-buffers=4 ! mux. \
+             d. ! queue max-size-buffers=4 ! nvvidconv \
+             ! video/x-raw(memory:NVMM),format=I420,width=640,height=360 ! nvjpegenc quality=75 ! mux. \
              multipartmux name=mux boundary=giapframe ! fdsink fd=1 sync=false"
         );
     }
@@ -628,7 +652,7 @@ mod tests {
              ! video/x-raw,format=RGBA,width=416,height=234 \
              ! multipartmux boundary=giapframe ! fdsink fd=0 sync=false \
              t. ! queue max-size-buffers=4 ! nvvidconv \
-             ! video/x-raw(memory:NVMM),format=I420,width=640,height=360 ! nvjpegenc ! mux. \
+             ! video/x-raw(memory:NVMM),format=I420,width=640,height=360 ! nvjpegenc quality=75 ! mux. \
              multipartmux name=mux boundary=giapframe ! fdsink fd=1 sync=false"
         );
     }
@@ -689,7 +713,7 @@ mod tests {
              ! video/x-raw,format=RGBA,width=416,height=312 \
              ! multipartmux boundary=giapframe ! fdsink fd=0 sync=false \
              t. ! queue max-size-buffers=4 ! nvvidconv \
-             ! video/x-raw(memory:NVMM),format=I420,width=640,height=480 ! nvjpegenc ! mux. \
+             ! video/x-raw(memory:NVMM),format=I420,width=640,height=480 ! nvjpegenc quality=75 ! mux. \
              multipartmux name=mux boundary=giapframe ! fdsink fd=1 sync=false"
         );
     }
@@ -710,7 +734,7 @@ mod tests {
             ),
             "{joined}"
         );
-        assert!(joined.contains("! nvjpegenc ! mux."), "{joined}");
+        assert!(joined.contains("! nvjpegenc quality=75 ! mux."), "{joined}");
     }
 
     #[test]
@@ -789,7 +813,10 @@ mod tests {
             !no_encoder.runs(&raw),
             "raw frames need NVJPG for the live picture"
         );
-        assert!(no_encoder.runs(&mjpeg), "a camera JPEG passes through");
+        assert!(
+            !no_encoder.runs(&mjpeg),
+            "a USB camera's live picture is encoded by NVJPG too"
+        );
 
         let no_gst = JetsonEngines {
             gst_launch: None,
