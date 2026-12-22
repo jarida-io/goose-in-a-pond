@@ -27,7 +27,7 @@
 #   bash scripts/giap.sh swap [status|setup|N]       # Linux: inspect or configure total swap to ~6 GB target
 #   bash scripts/giap.sh models pairings         # regenerate the vision pairing table from Hugging Face
 #   bash scripts/giap.sh models pairings --check # only compare it (exit 1 if the committed table is stale)
-#   bash scripts/giap.sh wifi-grant [remove|status]  # Linux: let the pond's user join Wi-Fi from the BLE setup channel (sudo)
+#   bash scripts/giap.sh wifi-grant [remove|status]  # Linux: let the pond's user join Wi-Fi from the setup channel, and have Bluetooth listen for a phone's call (sudo)
 #   bash scripts/giap.sh time-sync [remove|status]  # Linux: named time servers before the NTP pool, so the clock is right soon after a boot (sudo)
 #   bash scripts/giap.sh data-encrypt [finish|unlock|undo|status]  # Linux: the pond's private data in a LUKS2 volume opened by the TPM, the admin card its recovery key (sudo)
 #   bash scripts/giap.sh admin-card [show|rotate]  # My Pond's admin card: make it and seal a recovery copy (sudo), print it again, or replace it
@@ -1353,7 +1353,11 @@ action_wifi_grant() { # $1 = "" | remove | status
     return 1
   fi
   case "${1:-}" in
-    ""|grant) connect_grant_install "$user" ;;
+    ""|grant)
+      local rc=0
+      connect_grant_install "$user" || rc=1
+      connect_page_scan_install || rc=1
+      return "$rc" ;;
     remove)   connect_grant_remove ;;
     status)   connect_doctor "$user" ;;
     *)        bad "unknown wifi-grant action: $1 (grant, remove or status)"; return 2 ;;
@@ -2383,6 +2387,10 @@ action_update() {
         if confirm "Grant it now?"; then connect_grant_install "$pond_user"; fi
       fi
     fi
+  fi
+  if [ "$D_OS" = "linux" ] && [ -n "$(connect_bt_adapter)" ] && [ "$(connect_page_scan_state)" = absent ]; then
+    info "Bluetooth rarely listens for a phone's call, so a phone may fail to reach this pond when Wi-Fi is down (sudo)"
+    if confirm "Have it listen more often?"; then connect_page_scan_install; fi
   fi
   if [ "$D_OS" = "linux" ] && timesync_uses_timesyncd && [ "$(timesync_dropin_state)" != present ]; then
     info "after a power cut this pond's clock waits on the public NTP pool; named time servers answer sooner (sudo)"
