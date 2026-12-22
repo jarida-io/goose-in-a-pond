@@ -138,7 +138,7 @@ later use agree.
 On a budgeted device (the Orin, or a `POND_DEVICE_PROFILE` emulation) an add-on is offered and
 declared only if its `dir` is in `device_budget::DEVICE_MEASURED_VISION`, which ships empty, or on
 the runtime vision allowlist. The setting `picture_support_download_enabled` (default off,
-Settings: "Allow picture support downloads") puts the Gemma 4 encoders
+Settings: "Let the model see pictures") puts the Gemma 4 encoders
 (`device_budget::GEMMA_VISION_ALLOWLIST`) on that list; `POND_VISION_ALLOWLIST` does the same
 from the environment (`1`, `gemma` or `all` for the Gemma list, or comma-separated `dir`s). An
 allowlisted model keeps a 16,384-token window with its encoder charged. Off the budgeted device a
