@@ -26,7 +26,7 @@ pub struct Profile {
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     /// Set from `settings.primary_profile_id` at onboarding; the only role that may remove a
-    /// device, change the model, enroll remote access, or reset the Pond.
+    /// device, change the model, enroll or switch outside access, or reset the Pond.
     Owner,
     /// Full household trust for device control; cannot do the Owner-only actions above.
     Member,

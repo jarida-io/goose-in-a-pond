@@ -991,6 +991,13 @@ impl Runtime {
         Ok(())
     }
 
+    /// Start again on the stored coordinator, so whoever turns it on never chooses one.
+    pub async fn turn_on(self: &Arc<Self>) -> Result<()> {
+        let mut config = self.config()?;
+        config.enabled = true;
+        self.start(config).await
+    }
+
     /// Stop and persist disablement without deleting the registered node identity.
     pub async fn disable(&self) -> Result<()> {
         let mut config = self.config()?;
@@ -1736,8 +1743,14 @@ async fn remote_configuration(
         "state": runtime.status.read().unwrap_or_else(|p| p.into_inner()).state,
         "lapsesAt": lapses_at,
         // Where the household can turn it on, as codes the app words: a phone away from home
-        // cannot ask once it is off.
-        "enableFrom": (!config.enabled).then_some(["dashboard"]),
+        // cannot ask once it is off. Only the dashboard can register a household.
+        "enableFrom": (!config.enabled).then(|| {
+            if runtime.registered() {
+                vec!["dashboard", "ownerPhone"]
+            } else {
+                vec!["dashboard"]
+            }
+        }),
     })))
 }
 /// Resolves a raw device id's role the same way `pond-api`'s `resolve_role_from_principal`
@@ -1767,6 +1780,87 @@ async fn resolve_role_for_device(
     }
 }
 
+/// The calling phone's device id, once it is on the home network and its member's role passes
+/// `decide`; otherwise the refusal to send it.
+async fn permitted_phone_at_home(
+    peer: SocketAddr,
+    headers: &axum::http::HeaderMap,
+    handshake: &dyn pond_core::security::ports::handshake::Handshake,
+    profile_repo: &dyn ProfileRepository,
+    device_attribution: &dyn DeviceAttribution,
+    decide: fn(
+        Option<Role>,
+    ) -> pond_core::user_data::services::household_permission::PermissionDecision,
+) -> Result<String, Response> {
+    pond_api::network::require_lan(Some(ConnectInfo(peer)))
+        .map_err(|_| StatusCode::FORBIDDEN.into_response())?;
+    let device = recovery::caller(headers, handshake)
+        .await
+        .map_err(IntoResponse::into_response)?
+        .device;
+    let role = resolve_role_for_device(&device, profile_repo, device_attribution).await;
+    if let pond_core::user_data::services::household_permission::PermissionDecision::Denied {
+        reason,
+        grantable_by,
+    } = decide(role)
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": reason, "who_can_grant": grantable_by.as_str()})),
+        )
+            .into_response());
+    }
+    Ok(device)
+}
+
+/// Body of `PUT /remote-access/enabled`: only the switch, so a phone never names a coordinator.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OutsideAccess {
+    enabled: bool,
+}
+
+/// The owner's phone, at home, turns outside access on with the stored coordinator, or off.
+async fn switch_outside_access(
+    State(runtime): State<Arc<Runtime>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    axum::Extension(handshake): axum::Extension<
+        Arc<dyn pond_core::security::ports::handshake::Handshake>,
+    >,
+    axum::Extension(profile_repo): axum::Extension<
+        Arc<dyn pond_core::user_data::ports::profile::ProfileRepository + Send + Sync>,
+    >,
+    axum::Extension(device_attribution): axum::Extension<
+        Arc<dyn pond_core::user_data::ports::device_attribution::DeviceAttribution>,
+    >,
+    headers: axum::http::HeaderMap,
+    Json(OutsideAccess { enabled }): Json<OutsideAccess>,
+) -> Result<Json<serde_json::Value>, Response> {
+    let device = permitted_phone_at_home(
+        peer,
+        &headers,
+        handshake.as_ref(),
+        profile_repo.as_ref(),
+        device_attribution.as_ref(),
+        pond_core::user_data::services::household_permission::may_switch_outside_access,
+    )
+    .await?;
+    if enabled && !runtime.registered() {
+        return Err(refusal(StatusCode::CONFLICT, "not_registered").into_response());
+    }
+    let switched = if enabled {
+        runtime.turn_on().await
+    } else {
+        runtime.disable().await
+    };
+    switched.map_err(|error| {
+        tracing::warn!(%error, %device, enabled, "a phone could not switch outside access");
+        StatusCode::SERVICE_UNAVAILABLE.into_response()
+    })?;
+    tracing::info!(%device, enabled, "outside access switched from the owner's phone");
+    Ok(Json(serde_json::json!({"accepted": true})))
+}
+
 async fn register_phone(
     State(runtime): State<Arc<Runtime>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -1782,26 +1876,15 @@ async fn register_phone(
     headers: axum::http::HeaderMap,
     Json(registration): Json<Registration>,
 ) -> Result<Json<serde_json::Value>, Response> {
-    pond_api::network::require_lan(Some(ConnectInfo(peer)))
-        .map_err(|_| StatusCode::FORBIDDEN.into_response())?;
-    let device = recovery::caller(&headers, handshake.as_ref())
-        .await
-        .map_err(IntoResponse::into_response)?
-        .device;
-
-    let role =
-        resolve_role_for_device(&device, profile_repo.as_ref(), device_attribution.as_ref()).await;
-    if let pond_core::user_data::services::household_permission::PermissionDecision::Denied {
-        reason,
-        grantable_by,
-    } = pond_core::user_data::services::household_permission::may_enroll_remote_access(role)
-    {
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({"error": reason, "who_can_grant": grantable_by.as_str()})),
-        )
-            .into_response());
-    }
+    let device = permitted_phone_at_home(
+        peer,
+        &headers,
+        handshake.as_ref(),
+        profile_repo.as_ref(),
+        device_attribution.as_ref(),
+        pond_core::user_data::services::household_permission::may_enroll_remote_access,
+    )
+    .await?;
     let lock = runtime.device_lock(&device);
     let _held = lock.lock().await;
     let store_failed = |error: anyhow::Error| {
@@ -2146,9 +2229,7 @@ impl crate::remote_tunnel::BuiltInNetwork for AsBuiltIn {
     }
 
     async fn turn_on(&self) -> Result<()> {
-        let mut config = self.0.config()?;
-        config.enabled = true;
-        self.0.start(config).await
+        self.0.turn_on().await
     }
 
     async fn turn_off(&self) -> Result<()> {
@@ -2170,6 +2251,10 @@ pub fn companion_management(runtime: Arc<Runtime>, state: Arc<pond_api::AppState
         .route(
             "/api/v1/remote-access/enrollment",
             axum::routing::post(register_phone),
+        )
+        .route(
+            "/api/v1/remote-access/enabled",
+            axum::routing::put(switch_outside_access),
         )
         .route("/api/v1/remote-access/status-grant", get(status_grant))
         .merge(recovery::phone_routes(
@@ -3138,6 +3223,169 @@ mod tests {
         )
         .await
         .map_err(|refused| refused.status())
+    }
+
+    /// `PUT /remote-access/enabled` from a phone at `peer`, as the status and body it gets back.
+    async fn switch_from(
+        peer: &str,
+        runtime: &Arc<Runtime>,
+        handshake: &Arc<dyn pond_core::security::ports::handshake::Handshake>,
+        headers: &axum::http::HeaderMap,
+        (profiles, attribution): (Arc<dyn ProfileRepository>, Arc<dyn DeviceAttribution>),
+        enabled: bool,
+    ) -> (StatusCode, serde_json::Value) {
+        let response = switch_outside_access(
+            State(runtime.clone()),
+            ConnectInfo(peer.parse().unwrap()),
+            axum::Extension(handshake.clone()),
+            axum::Extension(profiles),
+            axum::Extension(attribution),
+            headers.clone(),
+            Json(OutsideAccess { enabled }),
+        )
+        .await
+        .into_response();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&body).unwrap_or_default())
+    }
+
+    /// Every device as one member's in a household of an owner and that member.
+    struct AttributedTo(String);
+    #[async_trait::async_trait]
+    impl DeviceAttribution for AttributedTo {
+        async fn set_device_profile(&self, _: &str, _: Option<&str>) -> Result<()> {
+            Ok(())
+        }
+        async fn device_profile(&self, _: &str) -> Result<Option<String>> {
+            Ok(Some(self.0.clone()))
+        }
+        async fn devices_for_profile(&self, _: &str) -> Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn push_tokens_for_profile(
+            &self,
+            _: &str,
+        ) -> Result<Vec<pond_core::user_data::domain::push_token::PushToken>> {
+            Ok(vec![])
+        }
+    }
+
+    async fn a_members_phone() -> (Arc<dyn ProfileRepository>, Arc<dyn DeviceAttribution>) {
+        use pond_core::user_data::domain::profile::CreateProfileRequest;
+        let profiles = no_profiles();
+        for name in ["Owner", "Member"] {
+            profiles
+                .create(CreateProfileRequest {
+                    display_name: name.into(),
+                    avatar_emoji: String::new(),
+                })
+                .await
+                .unwrap();
+        }
+        let member = profiles
+            .list()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|profile| profile.role == Role::Member)
+            .unwrap();
+        (profiles, Arc::new(AttributedTo(member.id)))
+    }
+
+    #[tokio::test]
+    async fn the_owners_phone_at_home_switches_outside_access_on_the_stored_coordinator() {
+        let helper = FakeHelper::new();
+        let data = tempfile::tempdir().unwrap();
+        let (handshake, headers) = paired_phone(data.path()).await;
+        let runtime = helper.runtime(data.path());
+        let owner = || (no_profiles(), no_attribution());
+
+        let (status, body) = switch_from(
+            "127.0.0.1:5555",
+            &runtime,
+            &handshake,
+            &headers,
+            owner(),
+            false,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(!runtime.config().unwrap().enabled);
+
+        let (status, body) = switch_from(
+            "127.0.0.1:5555",
+            &runtime,
+            &handshake,
+            &headers,
+            owner(),
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"], "not_registered");
+        assert!(!runtime.config().unwrap().enabled);
+
+        runtime.record_registered();
+        let (status, body) = switch_from(
+            "127.0.0.1:5555",
+            &runtime,
+            &handshake,
+            &headers,
+            owner(),
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let config = runtime.config().unwrap();
+        runtime.shutdown().await.unwrap();
+        assert!(config.enabled);
+        assert_eq!(config.control_url, "https://coord.example");
+        assert_eq!(config.enrollment_url, "https://enroll.example");
+    }
+
+    #[tokio::test]
+    async fn only_the_owners_phone_at_home_may_switch_outside_access() {
+        let helper = FakeHelper::new();
+        let data = tempfile::tempdir().unwrap();
+        let (handshake, headers) = paired_phone(data.path()).await;
+        let runtime = helper.runtime(data.path());
+
+        let (status, body) = switch_from(
+            "127.0.0.1:5555",
+            &runtime,
+            &handshake,
+            &headers,
+            a_members_phone().await,
+            false,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["who_can_grant"], "owner");
+
+        let away = (no_profiles(), no_attribution());
+        let (status, body) = switch_from(
+            "203.0.113.7:5555",
+            &runtime,
+            &handshake,
+            &headers,
+            away,
+            false,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(
+            runtime.config().unwrap().enabled,
+            "a refused phone switched it"
+        );
+    }
+
+    #[test]
+    fn a_phone_cannot_name_a_coordinator_when_it_switches_outside_access() {
+        let renamed = r#"{"enabled":true,"controlUrl":"https://elsewhere.example"}"#;
+        assert!(serde_json::from_str::<OutsideAccess>(renamed).is_err());
     }
 
     /// A removal while the helper is still enrolling the phone must find the record and queue the
