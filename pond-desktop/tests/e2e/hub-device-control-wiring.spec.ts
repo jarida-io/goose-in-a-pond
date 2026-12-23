@@ -17,12 +17,14 @@ async function openHubHome(page: import("@playwright/test").Page) {
 
 test("device tile click fires POST /tools/invoke with the device-control tool", async ({ page }) => {
   await openHubHome(page);
+  const tile = page.locator('[data-hook="home-controls"] .hcc__tile').first();
+  // The tile shows before its state is read, and that read is a /tools/invoke too.
+  await expect(tile.locator(".hcc__value")).toHaveText("Off");
 
   const invokePromise = page.waitForRequest(
     (r) => r.url().includes("/api/v1/tools/invoke") && r.method() === "POST",
   );
 
-  const tile = page.locator('[data-hook="home-controls"] .hcc__tile').first();
   await tile.click();
 
   const req = await invokePromise;
