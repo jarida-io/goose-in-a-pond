@@ -165,6 +165,11 @@ void i18n.use(initReactI18next).init({
     category: { alert: 'Alert', action_required: 'Action needed', info: 'Info' },
     repeats_one: '{{count}} time', repeats_other: '{{count}} times',
     unreadLabel: 'unread',
+    close: 'Close notifications',
+    seeAll: 'See all notifications',
+    show: 'Show notifications',
+    tab: { unread: 'Unread', all: 'All' },
+    emptyUnreadBody: 'No unread notifications at the moment.',
     open: {
       schedules: 'Open schedules', devices: 'Open devices', chat: 'Open chat',
       models: 'Open models', extensions: 'Open extensions', pairing: 'Open remote access',

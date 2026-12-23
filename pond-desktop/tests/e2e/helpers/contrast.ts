@@ -13,7 +13,9 @@ function luminance([r, g, b]: number[]): number {
 
 function parse(css: string): Rgba {
   const [r = 0, g = 0, b = 0, a = 1] = css.match(/[\d.]+/g)?.map(Number) ?? [];
-  return [r, g, b, a];
+  // color-mix() computes to color(srgb r g b), whose channels run 0..1.
+  const scale = css.startsWith("color(srgb") ? 255 : 1;
+  return [r * scale, g * scale, b * scale, a];
 }
 
 /**

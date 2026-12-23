@@ -2,7 +2,7 @@
 import { test, expect } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { mockAllApiRoutes } from "./helpers/api-mocks";
-import { navigateTo } from "./helpers/nav";
+import { navigateTo, openDrawer } from "./helpers/nav";
 
 test("Hub visual screenshot", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -23,7 +23,7 @@ test("Hub visual screenshot", async ({ page }) => {
   console.log("Hub screenshot saved: /tmp/hub-phase1-home.png");
 
   // The drawer takes no shell width; report that its trigger shows and the panel is 344px.
-  await page.locator('[aria-label="Open menu"]').click();
+  await openDrawer(page);
   const drawerWidth = await page
     .locator(".hdrawer")
     .evaluate((el) => el.getBoundingClientRect().width);

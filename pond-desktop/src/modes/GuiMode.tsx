@@ -1,7 +1,10 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { ToastContainer } from "../components/Toast";
 import { useAppState, useAppDispatch } from "../state/useAppContext";
 import type { GuiSection } from "../desktopState";
+import type { ScheduleRunNotification } from "../api/types";
+import { NotificationsPopover } from "../hub/NotificationsPopover";
+import { useBackTarget } from "../hub/state/backTrail";
 import { Hub } from "../hub/Hub";
 import { HubDrawer, type DrawerNav } from "../hub/HubDrawer";
 import { ShellBar } from "../hub/ShellBar";
@@ -61,6 +64,17 @@ export function GuiMode() {
   const state = useAppState();
   const dispatch = useAppDispatch();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
+  const closeBell = useCallback(() => setBellOpen(false), []);
+  const backTo = useBackTarget<GuiSection>("giap-back-sections", state.section, "dashboard");
+
+  // As the Notifications section opens a row: a run's "View on Canvas" carries its debrief.
+  function openFromNotification(route: string, run?: ScheduleRunNotification) {
+    if (route === "canvas" && run) {
+      dispatch({ type: "SET_DEBRIEF_CONTEXT", payload: { type: "debrief", run } });
+    }
+    dispatch({ type: "SET_SECTION", payload: route as GuiSection });
+  }
 
   function navigate(nav: DrawerNav) {
     if (nav.kind === "voice") {
@@ -80,8 +94,21 @@ export function GuiMode() {
       <div className="app-main">
         <ShellBar
           onMenu={() => setMenuOpen(true)}
-          onBell={() => dispatch({ type: "SET_SECTION", payload: "notifications" })}
+          onBell={() => setBellOpen((o) => !o)}
           unread={centreUnreadCount(state.scheduleRuns, state.householdNotices)}
+          bellOpen={bellOpen}
+          onBack={backTo ? () => dispatch({ type: "SET_SECTION", payload: backTo }) : undefined}
+          renderBellPanel={(bell) => (
+            <NotificationsPopover
+              anchorRef={bell}
+              onClose={closeBell}
+              go={openFromNotification}
+              onSeeAll={() => {
+                closeBell();
+                dispatch({ type: "SET_SECTION", payload: "notifications" });
+              }}
+            />
+          )}
         />
         <main className="app-content">
           <SectionContent section={state.section} />

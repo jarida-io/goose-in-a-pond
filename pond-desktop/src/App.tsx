@@ -5,6 +5,7 @@ import { GuiMode } from "./modes/GuiMode";
 import { VoiceMode } from "./modes/voice";
 import { OnboardingWizard } from "./components/onboarding";
 import { SignInRequired } from "./components/SignInRequired";
+import { Snowfall } from "./components/Snowfall";
 import { api } from "./api/PondApiClient";
 import { useTheme } from "./hub/state/themeStore";
 
@@ -50,5 +51,10 @@ export function App() {
     );
   }
 
-  return <InkScope>{mode === "voice" ? <VoiceMode /> : <GuiMode />}</InkScope>;
+  return (
+    <InkScope>
+      <Snowfall />
+      {mode === "voice" ? <VoiceMode /> : <GuiMode />}
+    </InkScope>
+  );
 }

@@ -2,6 +2,7 @@
 // rows are at least 44px, chips 34px: the finger is the assumed pointer.
 
 import { useEffect, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Logo } from "../components/Logo";
 import { HubIco } from "./primitives/HubIco";
 import { HP_PATHS, micEl } from "./primitives/icons";
@@ -67,6 +68,9 @@ export interface HubDrawerProps {
   onNavigate: (nav: DrawerNav) => void;
 }
 
+/** The menu button's centre, from the drawer's own top-left: the drawer grows out of the button that opened it. */
+const GROW_FROM = "28px 16px";
+
 export function HubDrawer({ open, onClose, active, onNavigate }: HubDrawerProps) {
   // Manage (twelve chips) starts closed so Rooms and routines stay above the fold.
   const [pondOpen, setPondOpen]     = useState(true);
@@ -86,7 +90,7 @@ export function HubDrawer({ open, onClose, active, onNavigate }: HubDrawerProps)
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
+  const still = useReducedMotion();
 
   function go(nav: DrawerNav) {
     onNavigate(nav);
@@ -96,12 +100,40 @@ export function HubDrawer({ open, onClose, active, onNavigate }: HubDrawerProps)
   const manageHoldsActive = MANAGE_ROWS.some((r) => r.section === active);
 
   return (
+    <AnimatePresence>
+      {open && (
     <>
       {/* Decorative: the close button and Escape are the accessible ways out,
           so a second "Close menu" control in the tree would only be a duplicate
           name for the same action. */}
-      <div className="hdrawer__scrim" onClick={onClose} aria-hidden="true" />
-      <div className="hdrawer" role="dialog" aria-modal="true" aria-label="Menu">
+      <motion.div
+        key="scrim"
+        className="hdrawer__scrim"
+        onClick={onClose}
+        aria-hidden="true"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: { duration: still ? 0 : 0.2 } }}
+        exit={{ opacity: 0, transition: { duration: still ? 0 : 0.16 } }}
+      />
+      <motion.div
+        key="drawer"
+        className="hdrawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Menu"
+        style={{ transformOrigin: GROW_FROM }}
+        initial={still ? { opacity: 0 } : { opacity: 0, scale: 0.1 }}
+        animate={
+          still
+            ? { opacity: 1, transition: { duration: 0.12 } }
+            : { opacity: 1, scale: 1, transition: { type: "spring", stiffness: 420, damping: 34, mass: 0.9 } }
+        }
+        exit={
+          still
+            ? { opacity: 0, transition: { duration: 0.1 } }
+            : { opacity: 0, scale: 0.1, transition: { duration: 0.18, ease: [0.4, 0, 1, 1] } }
+        }
+      >
         <div className="hdrawer__head">
           <span className="hdrawer__brand">
             <Logo size={48} alt="" />
@@ -221,8 +253,10 @@ export function HubDrawer({ open, onClose, active, onNavigate }: HubDrawerProps)
             </>
           )}
         </div>
-      </div>
+      </motion.div>
     </>
+      )}
+    </AnimatePresence>
   );
 }
 

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { act, renderHook } from "@testing-library/react";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { ACCENT_NAMES, ACCENTS, ratio } from "@jarida/ink";
+import { CHRISTMAS_BG } from "./christmas";
 import { SHIPPED_BG, useTheme } from "./themeStore";
 
 const css = readFileSync(
@@ -27,7 +28,7 @@ const SCHEMES = {
 const GROUND_TOKENS = ["--color-bg", "--color-surface", "--color-content", "--color-sidebar"];
 
 const root = document.documentElement;
-const { setTheme, setAccent } = renderHook(() => useTheme()).result.current;
+const { setTheme, setAccent, setChristmas, setSnowfall } = renderHook(() => useTheme()).result.current;
 const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 afterAll(() => warn.mockRestore());
 
@@ -69,5 +70,41 @@ describe("themeStore's ink edge", () => {
         stylesheetToken(selector, "--color-bg").toLowerCase(),
       );
     }
+  });
+});
+
+describe("Christmas", () => {
+  afterAll(() => act(() => { setChristmas(false); setSnowfall(true); setTheme("Light"); setAccent("Purple"); }));
+
+  for (const [scheme, { selector, choice }] of Object.entries(SCHEMES)) {
+    it(`keeps text and edges legible on every ${scheme} ground`, () => {
+      act(() => { setTheme(choice); setChristmas(true); });
+      const token = (name: string) => shippedGround(selector, name);
+      const page = CHRISTMAS_BG[scheme as keyof typeof CHRISTMAS_BG];
+      expect(token("--color-bg")).toBe(page);
+      expect(ratio(token("--color-text"), page)).toBeGreaterThanOrEqual(4.5);
+      expect(ratio("#FFFFFF", token("--color-accent")), "white on a berry button").toBeGreaterThanOrEqual(4.5);
+      for (const name of GROUND_TOKENS) {
+        expect(ratio(token("--border-ink"), token(name)), `edge on ${name}`).toBeGreaterThanOrEqual(3);
+      }
+    });
+  }
+
+  it("gives the household's own accent and page back when it goes off", () => {
+    act(() => { setTheme("Light"); setAccent("Teal"); setChristmas(true); });
+    expect(root.style.getPropertyValue("--color-accent")).not.toBe(ACCENTS.Teal[0]);
+    act(() => setChristmas(false));
+    expect(root.style.getPropertyValue("--color-accent")).toBe(ACCENTS.Teal[0]);
+    expect(root.style.getPropertyValue("--color-bg")).toBe("");
+    expect(root.hasAttribute("data-christmas")).toBe(false);
+  });
+
+  it("snows only at Christmas, and not when snowfall is off", () => {
+    act(() => { setChristmas(true); setSnowfall(true); });
+    expect(root.hasAttribute("data-snowfall")).toBe(true);
+    act(() => setSnowfall(false));
+    expect(root.hasAttribute("data-snowfall")).toBe(false);
+    act(() => { setSnowfall(true); setChristmas(false); });
+    expect(root.hasAttribute("data-snowfall")).toBe(false);
   });
 });

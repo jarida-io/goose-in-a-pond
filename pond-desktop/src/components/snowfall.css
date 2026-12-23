@@ -1,0 +1,42 @@
+/* Christmas snow. Each sheet is one composited layer sliding by exactly one tile, so the wrap is
+   invisible; only transform and translate animate. */
+
+.snowfall {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Over the page colour and any wallpaper, under the page. */
+.snowfall--behind { z-index: -1; }
+
+/* Over the page, under menus and dialogs. */
+.snowfall--front { z-index: 30; }
+
+.snowfall__sheet {
+  position: absolute;
+  top: calc(-1 * var(--snow-tile));
+  left: -24px;
+  right: -24px;
+  height: calc(100% + var(--snow-tile));
+  will-change: transform;
+  animation:
+    snowfall-fall var(--snow-secs) linear infinite,
+    snowfall-sway 9s ease-in-out infinite alternate;
+}
+
+.snowfall__sheet:nth-child(even) { animation-direction: normal, alternate-reverse; }
+
+@keyframes snowfall-fall { to { transform: translateY(var(--snow-tile)); } }
+@keyframes snowfall-sway { from { translate: -14px 0; } to { translate: 14px 0; } }
+
+/* The page's own fill would hide the snow behind it, so the body paints that colour instead. */
+html[data-snowfall] :is(.app-shell, .ghub, .vm-root) { background: transparent; }
+html[data-snowfall][data-theme] body { background: var(--color-bg); }
+
+/* Asked for less motion, the snow behind the page hangs still and none crosses in front. */
+@media (prefers-reduced-motion: reduce) {
+  .snowfall__sheet { animation: none; }
+  .snowfall--front { display: none; }
+}
