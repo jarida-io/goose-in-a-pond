@@ -1,4 +1,4 @@
-// Hamburger and bell only: the design header's clock, weather and avatar belong to Home.
+// Hamburger, bell and Back: the design header's clock, weather and avatar belong to Home.
 
 import { useRef, type ReactNode, type RefObject } from "react";
 import { HubIco } from "./primitives/HubIco";
@@ -13,11 +13,13 @@ export interface ShellBarProps {
   /** Unread schedule runs. */
   unread: number;
   bellOpen?: boolean;
+  /** Returns to the page before this one; absent on Home and where the page has its own Back. */
+  onBack?: () => void;
   /** Drawn under the bell while it is open; given the bell so it can return focus to it. */
   renderBellPanel?: (bell: RefObject<HTMLButtonElement | null>) => ReactNode;
 }
 
-export function ShellBar({ onMenu, onBell, unread, bellOpen = false, renderBellPanel }: ShellBarProps) {
+export function ShellBar({ onMenu, onBell, unread, bellOpen = false, onBack, renderBellPanel }: ShellBarProps) {
   const bellRef = useRef<HTMLButtonElement>(null);
   return (
     <div className="shellbar">
@@ -50,6 +52,12 @@ export function ShellBar({ onMenu, onBell, unread, bellOpen = false, renderBellP
         </button>
         {bellOpen && renderBellPanel?.(bellRef)}
       </div>
+      {onBack && (
+        <button type="button" className="shellbar__btn shellbar__btn--back" onClick={onBack} aria-label="Go back">
+          <HubIco d={HP_PATHS.chevL} size={18} color="var(--color-text)" sw={2.4} />
+          <span>Back</span>
+        </button>
+      )}
       <div className="shellbar__end" id={SHELLBAR_END_ID} />
     </div>
   );
