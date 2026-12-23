@@ -1337,7 +1337,7 @@ for any other device the stream marks what it sends delivered. Each SSE `data` i
 |---|---|---|
 | `action` | `open_url`, `ride_offer`, `ride_update` | travel; see [architecture/rides-and-maps.md](architecture/rides-and-maps.md) |
 | `action` | `form_confirm` (with `id`, `site`, `label`) | a POST form waiting for the member's yes; see [Web forms](#web-forms-and-spoken-watch-alerts) |
-| `open` | `schedule` (with `schedule_id`, `run_id`), `devices`, `chat`, `models`, `extensions`, `remote_access` | schedule runs, pairing outcomes, Matter, proposals, system notices |
+| `open` | `schedule` (with `schedule_id`, `run_id`), `devices`, `chat`, `models`, `extensions`, `remote_access`, `check_in` | schedule runs, pairing outcomes, Matter, proposals, system notices, [health check-ins](architecture/my-goose-hub.md) |
 | `kind` | a system notice's catalogue name, e.g. `model_downloaded`; `pond_warmup` for the live-only warm-up status | system notices, warm-up |
 | `transient` | `true` | every live-only status (`publish_live`, the warm-up): never queued, never in the history; a notification centre leaves it out |
 

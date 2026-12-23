@@ -2454,6 +2454,33 @@ def section_vision_after_restart():
     expect("vision is still off after a restart", code, 200, body, ("off", lambda b: b.get("state") == "off"))
 
 
+def section_check_ins():
+    """Health check-ins are served, and only to a member's own phone.
+
+    This caller is the Pond's own computer, which the other `/me` routes answer
+    with a household's only member. These must refuse it instead.
+    """
+    print("\n=== health check-ins ===")
+    code, body = call("GET", "/api/v1/me/hub")
+    expect("the hub names check-ins", code, 200, body, ("served", lambda b: b.get("check_ins") is True))
+    for method, path, sent in (
+        ("GET", "/api/v1/me/check-ins", None),
+        ("PUT", "/api/v1/me/check-ins/plan",
+         {"on": True, "every": "day", "at": "20:00", "questions": ["sleep"]}),
+        ("POST", "/api/v1/me/check-ins", {"answers": {"sleep": 3}}),
+        ("DELETE", "/api/v1/me/check-ins", None),
+    ):
+        code, body = call(method, path, sent)
+        expect(
+            "%s %s is refused off a phone" % (method, path), code, 409, body,
+            ("says why", lambda b: b.get("reason") == "not_linked"),
+        )
+    with db() as pond:
+        for table in ("check_in_plans", "check_ins"):
+            kept = pond.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0]
+            check("a refused call left nothing in %s" % table, kept == 0, "%d rows" % kept)
+
+
 def main():
     """Auth is NOT checked here.
 
@@ -2502,6 +2529,7 @@ def main():
         section_inference_lane()
         section_composed_suggestions()
         section_reminders_surface()
+        section_check_ins()
         section_notification_history()
         section_delivery_and_conversations()
         section_vision()

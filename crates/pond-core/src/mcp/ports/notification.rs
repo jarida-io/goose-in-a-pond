@@ -37,8 +37,8 @@ pub struct Notification {
 /// member's) falls back to that screen too.
 ///
 /// `models`, `extensions` and `remote_access` (2026-10-27), `my_pond` (2026-11-08), `todos`,
-/// `anchor`, `deliverable` and `questions` are newer than the app's allow-list: an app that does
-/// not know one opens where it was, exactly as for a notice with no hint.
+/// `anchor`, `deliverable`, `questions` and `check_in` are newer than the app's allow-list: an app
+/// that does not know one opens where it was, exactly as for a notice with no hint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenScreen {
     /// The schedules list, with the schedule and the run the notification reports on.
@@ -76,6 +76,8 @@ pub enum OpenScreen {
     Questions,
     /// My Goose's idea cards, at one card when there is a `card_id`; not the chat's context cards.
     Cards,
+    /// The member's health check-in for today.
+    CheckIn,
 }
 
 impl OpenScreen {
@@ -163,6 +165,7 @@ impl OpenScreen {
             }
             Self::Questions => "questions",
             Self::Cards => "idea_cards",
+            Self::CheckIn => "check_in",
         };
         fields.insert("open".into(), screen.into());
         fields

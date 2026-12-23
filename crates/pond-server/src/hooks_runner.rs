@@ -1,8 +1,9 @@
 //! The to-do hook engine's loop: every 30 seconds it fires due times and repeats, asks again after
 //! a not-yet, and matches queued events to place, event and connector hooks. Beside it, the bus
 //! feeds presence, cameras, devices and sensors into the queue, and dated mentions from chats are
-//! pushed to their member as to-do offers. The decisions are pond-core's
-//! (`shared::services::todo_hooks`, `todo_offers`); this file keeps the clock.
+//! pushed to their member as to-do offers. The same clock asks the health check-ins that are due.
+//! The decisions are pond-core's (`shared::services::todo_hooks`, `todo_offers`,
+//! `user_data::services::check_ins`); this file keeps the clock.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
@@ -18,6 +19,8 @@ use pond_core::shared::services::todo_hooks::TodoHookEngine;
 use pond_core::shared::services::todo_offers::{offer_due, offer_notice};
 use pond_core::user_data::domain::reminder::CapturedReminder;
 use pond_core::user_data::ports::settings::SettingsRepository;
+use pond_core::user_data::services::check_ins::{AskReport, CheckInAsker};
+use pond_infra::sqlite_check_ins::SqliteCheckInRepository;
 use pond_infra::sqlite_todo::SqliteTodoRepository;
 
 /// How often due hooks are looked for; a hook may fire up to this late.
@@ -32,11 +35,20 @@ const SAME_EVENT_SECS: i64 = 60;
 
 type Settings = Arc<dyn SettingsRepository + Send + Sync>;
 
-async fn household_zone(settings: &Settings) -> Tz {
-    settings
-        .get()
-        .await
-        .map_or_else(|_| zone(""), |s| zone(&s.timezone))
+/// `None` when the settings could not be read: a repeat timed in UTC instead would fire at the
+/// wrong hour.
+async fn household_zone(settings: &Settings) -> Option<Tz> {
+    match settings.get().await {
+        Ok(settings) => Some(zone(&settings.timezone)),
+        Err(error) => {
+            tracing::warn!(
+                kind = "household_zone_unreadable",
+                %error,
+                "the settings could not be read, so the household's timezone is not known"
+            );
+            None
+        }
+    }
 }
 
 /// Starts the engine and the bus feeder. Web watch matches reach the same queue through the
@@ -47,6 +59,8 @@ pub fn spawn(
     notifier: Arc<dyn MemberNotifier>,
     bus: Arc<dyn EventBus>,
 ) -> tokio::task::JoinHandle<()> {
+    let check_ins = Arc::new(SqliteCheckInRepository::new(pool.clone()));
+    let asker = CheckInAsker::new(check_ins, notifier.clone());
     let repo = Arc::new(SqliteTodoRepository::new(pool));
     pond_mcp_server::web_watch_runner::install_hook_events(repo.clone());
     let engine = TodoHookEngine::new(repo.clone(), repo.clone(), notifier);
@@ -61,7 +75,11 @@ pub fn spawn(
         loop {
             clock.tick().await;
             let now = Utc::now();
-            match engine.pass(now, household_zone(&settings).await).await {
+            // Nothing due is lost: the next pass finds it.
+            let Some(tz) = household_zone(&settings).await else {
+                continue;
+            };
+            match engine.pass(now, tz).await {
                 Ok(report) if report.pushed > 0 || report.events > 0 => tracing::info!(
                     target: "giap::trace",
                     kind = "todo_hooks_pass",
@@ -71,6 +89,22 @@ pub fn spawn(
                 Ok(_) => {}
                 Err(e) => {
                     tracing::warn!(target: "giap::trace", kind = "todo_hooks_pass_failed", error = %e)
+                }
+            }
+            match asker.pass(now, tz).await {
+                Ok(report) if report != AskReport::default() => tracing::info!(
+                    target: "giap::trace",
+                    kind = "check_ins_pass",
+                    asked = report.asked,
+                    answered_already = report.answered_already,
+                    late = report.late,
+                    undelivered = report.undelivered,
+                    retimed = report.retimed,
+                    failed = report.failed,
+                ),
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::warn!(target: "giap::trace", kind = "check_ins_pass_failed", error = %e)
                 }
             }
             match engine.listening_keys().await {
@@ -138,7 +172,9 @@ pub fn spawn_offer_notices(
             let Some(member) = reminder.profile_id.clone() else {
                 continue;
             };
-            let (now, tz) = (Utc::now(), household_zone(&settings).await);
+            let now = Utc::now();
+            // An offer is made once, so it is not held for a zone.
+            let tz = household_zone(&settings).await.unwrap_or(Tz::UTC);
             let due = offer_due(&reminder, now, tz);
             let delivery = notifier
                 .notify_member(&member, offer_notice(&reminder, due, now, tz))

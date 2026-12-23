@@ -33,6 +33,7 @@ pub mod sqlite_anchors;
 pub mod sqlite_captures;
 pub mod sqlite_cards;
 pub mod sqlite_cart;
+pub mod sqlite_check_ins;
 pub mod sqlite_connector_webhooks;
 pub mod sqlite_context;
 pub mod sqlite_credit_ledger;

@@ -91,6 +91,7 @@ pub struct Pond {
     pub emmanuel: String,
     pub stores: EngineStores,
     pub profiles: Arc<dyn ProfileRepository + Send + Sync>,
+    pub pool: sqlx::SqlitePool,
     dir: tempfile::TempDir,
 }
 
@@ -165,6 +166,7 @@ pub async fn pond(vision: bool) -> Pond {
         emmanuel: members[1].0.clone(),
         stores,
         profiles,
+        pool,
         dir: built.dir,
     }
 }
