@@ -40,6 +40,10 @@ const WAKE_TAIL_MS = 360;
 const WAKE_POST_TRIGGER_MS = 2000;
 const WAKE_MIN_SAMPLES = 800;
 const WAKE_CONT_SILENCE_MS = 600;
+/** Silence before the words so far are transcribed early: past the gaps between words, which would each cost a run. */
+const SPECULATE_AFTER_MS = 250;
+/** How long a recording waits for the first word. */
+const NO_SPEECH_MS = 8_000;
 /** The longest speech is held: past this a rate measured on one odd request is not believed. */
 const LONGEST_HOLD_SECS = 20;
 
@@ -82,6 +86,7 @@ export class WebVoiceBackend implements VoiceBackend {
   /** Stops the working tone; null when none is playing, including when it's disabled in settings. */
   private stopThinkingFn: (() => void) | null = null;
   private recording: RecordingContext | null = null;
+  private finishRequested = false;
   private wakeActive = false;
   private wakeDetecting = false;
   private _wakeWord = '';          // stored so runPipeline can restart the listener after finish
@@ -107,12 +112,17 @@ export class WebVoiceBackend implements VoiceBackend {
   // Public -- VoiceBackend interface
   // ════════════════════════════════════════════════════════════════
 
-  async recordWithVad(authToken?: string, sessionId?: string): Promise<Blob | null> {
+  async recordWithVad(
+    authToken?: string,
+    sessionId?: string,
+    maxMs: number = DEFAULT_VAD_CONFIG.maxDurationMs,
+  ): Promise<Blob | null> {
     // One mic owner at a time: a prior runPipeline's finally may have restarted the wake listener,
     // and both loops would catch the same utterance and each run the pipeline.
     this.stopWakeInternal();
     this.closeMic();
     this.cancelled = false;
+    this.finishRequested = false;
 
     let ctx: RecordingContext;
     try { ctx = await this.openMic(); }
@@ -122,7 +132,7 @@ export class WebVoiceBackend implements VoiceBackend {
     const td = new Float32Array(ctx.analyser.fftSize);
     const t0 = Date.now();
 
-    // Transcribe once trailing silence starts, not after silenceTimeoutMs; discarded if speech resumes.
+    // Transcribe early in the trailing silence, not after silenceTimeoutMs; discarded if speech resumes.
     let speculative: Promise<string | null> | null = null;
 
     return new Promise<Blob | null>((resolve) => {
@@ -134,17 +144,18 @@ export class WebVoiceBackend implements VoiceBackend {
         const rms = calculateRms(td);
         this.onAudioLevel?.(rms);
 
-        const wasSpeech = vad.phase === "speech";
         const wasTrailingSilence = vad.phase === "trailing_silence";
         const stop = advanceVad(vad, rms, Date.now(), DEFAULT_VAD_CONFIG);
 
-        if (wasSpeech && vad.phase === "trailing_silence") {
-          const silenceOnset = Date.now();
+        const silenceOnset = vad.phase === "trailing_silence" ? vad.silenceStart : null;
+        if (silenceOnset !== null && !speculative && Date.now() - silenceOnset >= SPECULATE_AFTER_MS) {
           const heardWav = this.collectWav();
-          speculative = this.transcribe(heardWav);
+          const mine = this.transcribe(heardWav);
+          speculative = mine;
           // Start the chat stream once ASR resolves, still inside the silence-confirmation window.
-          speculative.then((transcript) => {
-            if (!transcript || this.cancelled) return;
+          mine.then((transcript) => {
+            // The speaker went on while this was transcribed: half a sentence is not a question.
+            if (!transcript || this.cancelled || speculative !== mine) return;
             const llmAbort = new AbortController();
             const firedAt = Date.now();
             const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -158,20 +169,28 @@ export class WebVoiceBackend implements VoiceBackend {
               signal: llmAbort.signal,
             });
             this.speculativeLlm = { transcript, response: responsePromise, abort: llmAbort, firedAt, silenceOnset };
-          });
+          }).catch(() => { /* runPipeline transcribes again and reports the failure */ });
         } else if (wasTrailingSilence && vad.phase === "speech") {
           // False pause — discard speculative work
           speculative = null;
           if (this.speculativeLlm) { this.speculativeLlm.abort.abort(); this.speculativeLlm = null; }
         }
 
-        if (Date.now() - t0 >= DEFAULT_VAD_CONFIG.maxDurationMs || stop) {
+        const elapsed = Date.now() - t0;
+        if (!vad.speechConfirmed && !this.finishRequested && elapsed >= Math.min(NO_SPEECH_MS, maxMs)) {
+          this.endPump(ctx);
+          this.closeMic();
+          resolve(null);
+          return;
+        }
+
+        if (elapsed >= maxMs || stop || this.finishRequested) {
           this.endPump(ctx);
           const blob = this.blobFromCtx(ctx);
           if (speculative) {
             speculative.then((transcript) => {
               this.speculative = transcript ? { wav: blob, transcript } : null;
-            }).finally(() => resolve(blob));
+            }).catch(() => {}).finally(() => resolve(blob));
           } else {
             resolve(blob);
           }
@@ -179,6 +198,8 @@ export class WebVoiceBackend implements VoiceBackend {
       }, 30);
     });
   }
+
+  finishRecording(): void { this.finishRequested = true; }
 
   abortRecording(): void {
     this.cancelled = true;
@@ -201,7 +222,13 @@ export class WebVoiceBackend implements VoiceBackend {
       const reusable = this.speculative?.wav === wav ? this.speculative.transcript : null;
       this.speculative = null;
       let text = reusable ?? (await this.transcribe(await wav.arrayBuffer()));
-      if (this.cancelled || !text) { this.onStateChange?.("idle"); return; }
+      if (this.cancelled) { this.onStateChange?.("idle"); return; }
+      if (!text) {
+        // A wake word with nothing after it is room noise; a request someone recorded deserves an answer.
+        if (opts.stripWakeWord) this.onStateChange?.("idle");
+        else this.onError?.("I didn't catch that. Please try again.");
+        return;
+      }
 
       // Use the pre-started LLM response if its transcript matches.
       const specLlm = this.speculativeLlm;

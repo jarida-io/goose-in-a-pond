@@ -14,7 +14,10 @@ export function Dashboard() {
       sessionId={state.sessionId}
       variant="classic"
       onNavigate={(section) => dispatch({ type: "SET_SECTION", payload: section })}
-      onTalk={() => dispatch({ type: "SET_MODE", payload: "voice" })}
+      onTalk={() => {
+        dispatch({ type: "REQUEST_RECORDING" });
+        dispatch({ type: "SET_MODE", payload: "voice" });
+      }}
       // Send first, then navigate. `chatRunStore` is a module singleton that
       // deliberately outlives the component tree -- Chat already relies on that
       // to survive a section change mid-stream -- so the turn is already in

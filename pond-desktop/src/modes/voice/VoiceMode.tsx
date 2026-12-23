@@ -67,6 +67,11 @@ function VoiceModeChildProcess() {
   const dispatch = useAppDispatch();
   const session = useVoiceSession();
 
+  // The voice child listens for itself, so a Talk request has nothing to start here.
+  useEffect(() => {
+    if (state.requestedRecording) dispatch({ type: "TAKE_RECORDING_REQUEST" });
+  }, [state.requestedRecording, dispatch]);
+
   const { voiceState } = state;
   const isConnecting = session.connecting;
   const isError     = voiceState === "error";
@@ -284,6 +289,7 @@ function VoiceModePipeline() {
   const isError     = voiceState === "error";
   const serverDown  = !state.serverOnline;
   const stateColor  = STATE_COLORS[voiceState] ?? "#8E8E93";
+
   const stateLabel  = serverDown
     ? "Server offline"
     : pipeline.waitingMessage

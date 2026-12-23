@@ -184,7 +184,7 @@ export const CATALOGUE: CatalogueCategory[] = [
           { key: "voice_kws_cooldown_ms", label: "Wait before listening again", description: "How long to wait after answering before listening for its name again.", control: { kind: "number", min: 0, unit: "ms" }, consumer: "live", validate: all(integer, atLeast(0, "ms")) },
           { key: "lone_voice_sets_reminders", label: "A voice the Pond does not know may set reminders", description: "In a household of one, a voice the Pond cannot identify may set reminders and to-dos as that member. Nothing else is opened to it.", control: { kind: "toggle" }, consumer: "live" },
           {
-            key: "voice_recording_duration_secs", label: "Recording length", description: "How long it records after you speak to it.",
+            key: "voice_recording_duration_secs", label: "Recording length", description: "The longest a spoken request can run. It ends sooner, when you stop talking, and never cuts off before 30 seconds.",
             control: { kind: "number", min: 1, unit: "seconds" }, consumer: "app",
             note: "Only voice in a web browser uses it. The desktop app and the pond's own microphone end a recording on silence instead.",
             validate: all(integer, range(1, 300, "seconds")),
