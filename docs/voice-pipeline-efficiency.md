@@ -87,7 +87,7 @@ Logs: `kind="kokoro_gpu_started"` (`load_ms`, `available_mb`), `kokoro_gpu_stopp
 ## When the GPU has no room for a transcription
 
 In-process Whisper (`pond-adapters-whisper`, built with its `cuda` feature on the Jetson) keeps the
-model weights on the GPU from startup, and keeps one `whisper_state` per decode profile (`Engine`
+model weights on the GPU while it is loaded, and keeps one `whisper_state` per decode profile (`Engine`
 in `in_process.rs`). The accurate profile's state is made at load and decodes a second of silence
 there, which sizes its beam-search cache and reserves GGML's CUDA scratch pool. The wake-word
 profile's state is made on its first use. After that a transcription allocates nothing, so a GPU
@@ -101,6 +101,17 @@ Pond down:
   `SIGBUS`. Fixed in the vendored source; see `vendor/whisper-rs-sys/POND-PATCH.md`.
 - **Reserving the scratch pool on a state's first decode** (`cuMemAddressReserve` in
   `ggml-cuda.cu`). GGML aborts there by design. A kept state reserves its pool once, at load.
+
+### Releasing Whisper while the model answers
+
+Whisper is released after five idle seconds, and at once when a turn begins or someone uses the
+app, so often while the language model is working. Until 2026-12-23 that could abort the Pond:
+freeing Whisper destroyed a cuBLAS handle, which breaks a CUDA graph llama.cpp is capturing at that
+moment. The handle is now kept and reused (`vendor/whisper-rs-sys/POND-PATCH.md`). The abort's last
+line is `CUDA error: operation failed due to a previous error during capture`, with
+`whisper_released` logged beside it. `operation not permitted when stream is capturing` is a
+different fault: the call that failed is the one that synchronized, which llama.cpp's scratch pool
+does when it runs out of room.
 
 ### What a state costs (measured on the Jetson with `base`, 2026-10-05)
 
