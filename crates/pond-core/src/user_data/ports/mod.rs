@@ -5,6 +5,7 @@ pub mod camera_storage;
 pub mod capture_pictures;
 pub mod captures;
 pub mod cards;
+pub mod check_ins;
 pub mod conversation_extractor;
 pub mod device_attribution;
 pub mod device_commissioning;

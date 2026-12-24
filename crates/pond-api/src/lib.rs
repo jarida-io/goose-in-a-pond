@@ -12,6 +12,7 @@ pub use pond_infra::hf_cleanup as cleanup;
 pub(crate) mod audio_normalize;
 mod cart;
 mod catalog;
+mod check_ins;
 pub mod connections;
 mod connectors;
 mod context_cards;

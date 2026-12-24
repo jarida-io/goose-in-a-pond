@@ -3,6 +3,7 @@ pub mod anchor_add;
 pub mod audited_settings_repository;
 pub mod capture_reading;
 pub mod cards;
+pub mod check_ins;
 pub mod condition_events;
 pub mod consolidation_schedule;
 pub mod device_edit;
