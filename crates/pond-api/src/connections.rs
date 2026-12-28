@@ -676,7 +676,7 @@ fn worth_listing(info: &str, has_name: bool, paired: bool, connected: bool) -> b
     paired || connected || has_name || !rotating || has_class
 }
 
-/// Whether `name` is only `addr` written another way ("08-9B-27-28-4F-1C"), as BlueZ reports a
+/// Whether `name` is only `addr` written another way ("AA-BB-CC-00-01-1C"), as BlueZ reports a
 /// device it has no name for. A real name is never one: "Living Room TV" holds no hex digit at all,
 /// and it once read as an address because only hex digits were compared.
 fn is_mac_like(name: &str, addr: &str) -> bool {
@@ -1049,23 +1049,23 @@ mod bluetooth_tests {
         );
     }
 
-    const TV: &str = "Device 08:9B:27:28:4F:1C (public)\n\tName: Living Room TV\n\tAlias: Living Room TV\n\tClass: 0x002c0420\n\tPaired: no";
-    const TV_BEFORE_ITS_NAME: &str = "Device 08:9B:27:28:4F:1C (public)\n\tAlias: 08-9B-27-28-4F-1C\n\tClass: 0x002c0420\n\tPaired: no";
-    const BEACON: &str = "Device 51:77:F9:4C:35:E5 (random)\n\tAlias: 51-77-F9-4C-35-E5\n\tPaired: no\n\tLegacyPairing: no";
+    const TV: &str = "Device AA:BB:CC:00:01:1C (public)\n\tName: Living Room TV\n\tAlias: Living Room TV\n\tClass: 0x002c0420\n\tPaired: no";
+    const TV_BEFORE_ITS_NAME: &str = "Device AA:BB:CC:00:01:1C (public)\n\tAlias: AA-BB-CC-00-01-1C\n\tClass: 0x002c0420\n\tPaired: no";
+    const BEACON: &str = "Device AA:BB:CC:00:03:E5 (random)\n\tAlias: AA-BB-CC-00-03-E5\n\tPaired: no\n\tLegacyPairing: no";
 
     #[test]
     fn a_named_device_is_listed_by_its_name() {
         let (name, has_name) =
-            bt_display_name("08:9B:27:28:4F:1C", "08-9B-27-28-4F-1C", TV, "Speaker");
+            bt_display_name("AA:BB:CC:00:01:1C", "AA-BB-CC-00-01-1C", TV, "Speaker");
         assert_eq!((name.as_str(), has_name), ("Living Room TV", true));
         assert!(worth_listing(TV, has_name, false, false));
     }
 
     #[test]
     fn only_the_address_written_another_way_counts_as_no_name() {
-        let addr = "08:9B:27:28:4F:1C";
-        assert!(is_mac_like("08-9B-27-28-4F-1C", addr));
-        assert!(is_mac_like("089b27284f1c", addr));
+        let addr = "AA:BB:CC:00:01:1C";
+        assert!(is_mac_like("AA-BB-CC-00-01-1C", addr));
+        assert!(is_mac_like("aabbcc00011c", addr));
         assert!(is_mac_like("  ", addr));
         assert!(
             !is_mac_like("Living Room TV", addr),
@@ -1081,7 +1081,7 @@ mod bluetooth_tests {
 
     #[test]
     fn a_pairing_session_is_read_line_by_line() {
-        let a = "70:4E:E0:F4:2E:EC";
+        let a = "AA:BB:CC:00:04:EC";
         assert_eq!(
             pair_signal("\u{1b}[0;94m[bluetooth]\u{1b}[0m# Pairing successful\r", a),
             Some(PairSignal::Paired)
@@ -1098,15 +1098,15 @@ mod bluetooth_tests {
             "already paired is paired"
         );
         assert_eq!(
-            pair_signal("[NEW] Device 70:4E:E0:F4:2E:EC Emmanuel's A57", a),
+            pair_signal("[NEW] Device AA:BB:CC:00:04:EC Brian's A57", a),
             Some(PairSignal::Present)
         );
         assert_eq!(
-            pair_signal("Device 70:4E:E0:F4:2E:EC (public)", a),
+            pair_signal("Device AA:BB:CC:00:04:EC (public)", a),
             Some(PairSignal::Present)
         );
         assert_eq!(
-            pair_signal("Device 70:4E:E0:F4:2E:EC not available", a),
+            pair_signal("Device AA:BB:CC:00:04:EC not available", a),
             Some(PairSignal::Absent)
         );
         assert_eq!(
@@ -1120,7 +1120,7 @@ mod bluetooth_tests {
             ))
         );
         assert_eq!(
-            pair_signal("[NEW] Device 08:9B:27:28:4F:1C Living Room TV", a),
+            pair_signal("[NEW] Device AA:BB:CC:00:01:1C Living Room TV", a),
             None,
             "another device"
         );
@@ -1130,8 +1130,8 @@ mod bluetooth_tests {
     #[test]
     fn a_classic_device_still_waiting_for_its_name_stays_on_the_list() {
         let (_, has_name) = bt_display_name(
-            "08:9B:27:28:4F:1C",
-            "08-9B-27-28-4F-1C",
+            "AA:BB:CC:00:01:1C",
+            "AA-BB-CC-00-01-1C",
             TV_BEFORE_ITS_NAME,
             "Speaker",
         );
@@ -1145,8 +1145,8 @@ mod bluetooth_tests {
     #[test]
     fn an_unnamed_device_on_a_rotating_address_is_left_out_unless_it_is_ours() {
         let (_, has_name) = bt_display_name(
-            "51:77:F9:4C:35:E5",
-            "51-77-F9-4C-35-E5",
+            "AA:BB:CC:00:03:E5",
+            "AA-BB-CC-00-03-E5",
             BEACON,
             "Accessory",
         );
