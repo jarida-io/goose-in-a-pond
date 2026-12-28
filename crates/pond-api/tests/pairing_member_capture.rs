@@ -647,7 +647,7 @@ async fn a_phone_paired_before_any_member_existed_is_claimed_by_pairing_again_fo
     let (_, before_members) = issue(&h.loopback, None).await;
     let first = pair(&h, &code_of(&before_members), "a57-install").await;
 
-    let emmanuel = a_member(&h, "Emmanuel Charles Oyugi").await;
+    let brian = a_member(&h, "Brian Kiprono Mutai").await;
     a_member(&h, "Jerry").await;
     let (status, body) = device_self(&h, Some(&first)).await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
@@ -662,11 +662,8 @@ async fn a_phone_paired_before_any_member_existed_is_claimed_by_pairing_again_fo
         "with two members a code nobody was named for binds nobody; body: {no_body}"
     );
 
-    let (status, for_him) = issue(
-        &h.loopback,
-        Some(&format!(r#"{{"profile_id":"{emmanuel}"}}"#)),
-    )
-    .await;
+    let (status, for_him) =
+        issue(&h.loopback, Some(&format!(r#"{{"profile_id":"{brian}"}}"#))).await;
     assert_eq!(status, StatusCode::OK, "body: {for_him}");
     let again = pair(&h, &code_of(&for_him), "a57-install").await;
 
@@ -676,6 +673,6 @@ async fn a_phone_paired_before_any_member_existed_is_claimed_by_pairing_again_fo
         body["device_id"], "a57-install",
         "the same install id, so the same device row; body: {body}"
     );
-    assert_eq!(body["profile"]["id"], emmanuel, "body: {body}");
-    assert_eq!(body["profile"]["display_name"], "Emmanuel Charles Oyugi");
+    assert_eq!(body["profile"]["id"], brian, "body: {body}");
+    assert_eq!(body["profile"]["display_name"], "Brian Kiprono Mutai");
 }

@@ -88,7 +88,7 @@ const mockApi = api as unknown as {
 };
 
 const MEMBERS = [
-  { id: "7491ea2c", display_name: "Emmanuel Charles Oyugi", avatar_emoji: "*" },
+  { id: "5d21c0aa", display_name: "Brian Kiprono Mutai", avatar_emoji: "*" },
   { id: "2c9c9225", display_name: "Jerry", avatar_emoji: "*" },
 ];
 
@@ -521,28 +521,28 @@ describe("SettingsCatalogue", () => {
     })) as HTMLSelectElement;
     expect([...picker.options].map((o) => o.text)).toEqual([
       "Not set",
-      "Emmanuel Charles Oyugi",
+      "Brian Kiprono Mutai",
       "Jerry",
     ]);
 
-    fireEvent.change(picker, { target: { value: "7491ea2c" } });
+    fireEvent.change(picker, { target: { value: "5d21c0aa" } });
     fireEvent.click(await screen.findByRole("button", { name: /Save 1 change/ }));
     await waitFor(() =>
-      expect(mockApi.updateSettings).toHaveBeenCalledWith({ primary_profile_id: "7491ea2c" }),
+      expect(mockApi.updateSettings).toHaveBeenCalledWith({ primary_profile_id: "5d21c0aa" }),
     );
   });
 
   it("says a stored household profile names nobody rather than hiding it", async () => {
     // What one pond held on 2026-10-28: a display name typed into the old text box.
-    await renderPage({ primary_profile_id: "Emmanuel Charles Oyugi" });
+    await renderPage({ primary_profile_id: "Brian Kiprono Mutai" });
     const picker = (await waitFor(() => {
       const el = screen.getByLabelText("Household profile");
       if (el.tagName !== "SELECT") throw new Error("still a text box");
       return el;
     })) as HTMLSelectElement;
-    expect(picker.value).toBe("Emmanuel Charles Oyugi");
+    expect(picker.value).toBe("Brian Kiprono Mutai");
     expect([...picker.options].map((o) => o.text)).toContain(
-      "Emmanuel Charles Oyugi — not a household member",
+      "Brian Kiprono Mutai — not a household member",
     );
   });
 

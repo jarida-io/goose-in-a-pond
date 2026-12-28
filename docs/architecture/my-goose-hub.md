@@ -560,7 +560,7 @@ shared with them:
 | `plan_to_confirm` | A candidate anchor waits for the member's yes | "Plan my Lamu trip" | Its `why`: "You mentioned it on 12 November." | `personal_memory`, `anchor:<id>`: the anchor, and to call `plan_for` with its kind and title, which confirms it |
 | `changed_since` | A refresh changed a deliverable they have not opened | "What changed in my plan for Diani trip?" | "Updated: Plan for Diani trip. The SGR fare rose to KSh 3,000." | `personal_memory`, `deliverable:<id>`: what changed and the new opening |
 | `ready_deliverable` | A first version, or an unsure one, they have not opened | "Tell me about my plan for Diani trip" | "Ready: Plan for Diani trip." | `personal_memory`, `deliverable:<id>`: its title, hook and opening |
-| `fact_hint` | An active fact line hints a tool the pond can use now | "What's the weather in Ndenderu this weekend?" | "On your fact sheet: Lives in Ndenderu with family." | `personal_memory`, `fact:<id>`: the line |
+| `fact_hint` | An active fact line hints a tool the pond can use now | "What's the weather in Naivasha this weekend?" | "On your fact sheet: Lives in Naivasha with family." | `personal_memory`, `fact:<id>`: the line |
 
 ```
 {"id": "ready_deliverable", "prompt": "Tell me about my plan for Diani trip",

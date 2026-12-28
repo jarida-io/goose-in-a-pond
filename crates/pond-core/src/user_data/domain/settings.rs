@@ -1167,7 +1167,7 @@ impl Settings {
     }
 
     /// Whether looked-up coordinates `(lat, lon)` name the place this precise location is in, so
-    /// a new spelling of its name ("Ndenderu, Kenya" for "Ndenderu, Kiambu County") keeps the
+    /// a new spelling of its name ("Naivasha, Kenya" for "Naivasha, Nakuru County") keeps the
     /// fix rather than replacing it with the town's centre. False when the location is a guess.
     pub fn precise_location_is_near(&self, lat: f64, lon: f64) -> bool {
         self.weather_location_is_precise()
@@ -1611,9 +1611,9 @@ mod tests {
         }
     }
 
-    // A phone's fix in Ndenderu, and the centre a lookup of "Ndenderu, Kenya" returns.
-    const HOME: (f64, f64) = (-1.215, 36.741);
-    const NDENDERU_CENTRE: (f64, f64) = (-1.19376, 36.74625);
+    // A phone's fix in Naivasha, and the centre a lookup of "Naivasha, Kenya" returns.
+    const HOME: (f64, f64) = (-0.739, 36.428);
+    const NAIVASHA_CENTRE: (f64, f64) = (-0.71776, 36.43325);
     const MOMBASA: (f64, f64) = (-4.0435, 39.6682);
 
     #[test]
@@ -1621,7 +1621,7 @@ mod tests {
         for source in [WEATHER_LOCATION_DEVICE, WEATHER_LOCATION_MANUAL] {
             let s = at(source, HOME.0, HOME.1);
             assert!(
-                s.precise_location_is_near(NDENDERU_CENTRE.0, NDENDERU_CENTRE.1),
+                s.precise_location_is_near(NAIVASHA_CENTRE.0, NAIVASHA_CENTRE.1),
                 "{source}"
             );
         }
@@ -1632,9 +1632,9 @@ mod tests {
         let device = at(WEATHER_LOCATION_DEVICE, HOME.0, HOME.1);
         assert!(!device.precise_location_is_near(MOMBASA.0, MOMBASA.1));
         let guess = at(WEATHER_LOCATION_GEOCODED, HOME.0, HOME.1);
-        assert!(!guess.precise_location_is_near(NDENDERU_CENTRE.0, NDENDERU_CENTRE.1));
+        assert!(!guess.precise_location_is_near(NAIVASHA_CENTRE.0, NAIVASHA_CENTRE.1));
         let older_pond = at("", HOME.0, HOME.1);
-        assert!(!older_pond.precise_location_is_near(NDENDERU_CENTRE.0, NDENDERU_CENTRE.1));
+        assert!(!older_pond.precise_location_is_near(NAIVASHA_CENTRE.0, NAIVASHA_CENTRE.1));
     }
 
     #[test]

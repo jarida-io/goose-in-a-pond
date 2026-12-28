@@ -3432,7 +3432,7 @@ mod batch_tests {
         }
         for fact in [
             "Jerry is lactose intolerant.",
-            "Jerry asks Emmanuel to cook on Fridays.",
+            "Jerry asks Brian to cook on Fridays.",
             "Jerry is shopping for a Toyota Fielder under KSh 1.2M.",
         ] {
             assert!(!describes_a_question(fact), "{fact}");

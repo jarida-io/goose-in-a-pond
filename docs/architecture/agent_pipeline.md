@@ -99,7 +99,7 @@ there does a prompt that is not GIAP's mean the turn's extras and skills were lo
 every turn with an answer, `auto` only a turn that called tools. `auto` is limited to answers the
 reviewer can check: it is given this turn's tool results, while an answer from the model's own
 knowledge or from the household's memory gives it nothing to check against. Such an answer was
-what review used to damage: "Your girlfriend is Arlene", recalled from memory, was judged made up
+what review used to damage: "Your sister is Halima", recalled from memory, was judged made up
 and revised into "As an AI I have no access to your personal life", which the client showed in
 its place and history kept.
 

@@ -27,7 +27,7 @@ fn utc(raw: &str) -> DateTime<Utc> {
 async fn pond() -> (SqliteTodoRepository, Pool<Sqlite>, tempfile::TempDir) {
     let tmp = tempfile::tempdir().unwrap();
     let db = Database::init(tmp.path()).await.unwrap();
-    for (id, name) in [("jerry", "Jerry"), ("emmanuel", "Emmanuel")] {
+    for (id, name) in [("jerry", "Jerry"), ("brian", "Brian")] {
         sqlx::query("INSERT INTO profiles (id, display_name) VALUES (?, ?)")
             .bind(id)
             .bind(name)
@@ -96,7 +96,7 @@ async fn a_todo_and_its_hooks_round_trip_and_only_their_owner_reads_them() {
     };
     let mut t = todo(
         "jerry",
-        "call Emmanuel",
+        "call Brian",
         &catalog,
         &[
             ("place", json!({"place_id": place.id})),
@@ -109,15 +109,15 @@ async fn a_todo_and_its_hooks_round_trip_and_only_their_owner_reads_them() {
 
     let back = repo.get("jerry", &t.id).await.unwrap().unwrap();
     assert_eq!(back, t);
-    assert_eq!(repo.get("emmanuel", &t.id).await.unwrap(), None);
+    assert_eq!(repo.get("brian", &t.id).await.unwrap(), None);
     assert!(repo
-        .list("emmanuel", StateFilter::All)
+        .list("brian", StateFilter::All)
         .await
         .unwrap()
         .is_empty());
-    assert!(!repo.delete("emmanuel", &t.id).await.unwrap());
-    assert_eq!(repo.places("emmanuel").await.unwrap(), vec![]);
-    assert!(!repo.delete_place("emmanuel", &place.id).await.unwrap());
+    assert!(!repo.delete("brian", &t.id).await.unwrap());
+    assert_eq!(repo.places("brian").await.unwrap(), vec![]);
+    assert!(!repo.delete_place("brian", &place.id).await.unwrap());
 }
 
 #[tokio::test]
@@ -198,7 +198,7 @@ async fn an_open_todo_is_found_by_its_key_and_a_closed_one_is_not() {
     let key = todo_key("call the garage about the fielder!");
     let found = repo.open_with_key("jerry", &key).await.unwrap();
     assert_eq!(found.map(|f| f.id), Some(t.id.clone()));
-    assert_eq!(repo.open_with_key("emmanuel", &key).await.unwrap(), None);
+    assert_eq!(repo.open_with_key("brian", &key).await.unwrap(), None);
     assert_eq!(repo.open_with_key("jerry", "").await.unwrap(), None);
 
     t.state = TodoState::Done;
@@ -299,7 +299,7 @@ async fn the_engine_runs_over_sqlite_from_hook_to_answer() {
     );
     let placed = todo(
         "jerry",
-        "call Emmanuel",
+        "call Brian",
         &catalog,
         &[("place", json!({"place_id": place.id}))],
     );
@@ -380,7 +380,7 @@ async fn the_members_cart_items_accounts_and_webhooks_are_sources() {
     sqlx::query(
         "INSERT INTO cart_items (id, profile_id, url, title, site, created_at, updated_at) \
          VALUES ('c1', 'jerry', 'https://www.kilimall.co.ke/x', 'Fielder', '', ?, ?), \
-                ('c2', 'emmanuel', 'https://jiji.co.ke/y', 'Vitz', '', ?, ?)",
+                ('c2', 'brian', 'https://jiji.co.ke/y', 'Vitz', '', ?, ?)",
     )
     .bind(now)
     .bind(now)
@@ -431,7 +431,7 @@ async fn the_members_cart_items_accounts_and_webhooks_are_sources() {
             "webhook:wh1 Doorbell",
         ]
     );
-    assert!(repo.connector_sources("emmanuel").await.unwrap().is_empty());
+    assert!(repo.connector_sources("brian").await.unwrap().is_empty());
 }
 
 fn mention(id: &str, owner: &str) -> CapturedReminder {
@@ -485,10 +485,10 @@ async fn offers_share_the_daily_cap_with_proposals_and_are_settled_once() {
         MAX_PROPOSALS_PER_DAY + 2,
         "the cap limits the pushes, not what Jerry can find and answer"
     );
-    assert!(reminders.open_to("emmanuel").await.unwrap().is_empty());
+    assert!(reminders.open_to("brian").await.unwrap().is_empty());
     let id = report.offered[0].id.clone();
     assert!(!reminders
-        .settle_offer("emmanuel", &id, true, now)
+        .settle_offer("brian", &id, true, now)
         .await
         .unwrap());
     assert!(reminders

@@ -1604,7 +1604,7 @@ mod tests {
         let raw = r#"{"lines": [
           {"category": "home", "fact": "Lives in Kilimani", "sources": [2], "tools": []},
           {"category": "work", "fact": "Runs Jarida", "sources": [1]},
-          {"category": "people", "fact": "Lives with Emmanuel", "sources": [2]},
+          {"category": "people", "fact": "Lives with Brian", "sources": [2]},
           {"category": "interest", "fact": "Follows Formula 1", "sources": [3], "tools": ["search_web"]}
         ]}"#;
         let drafted = parse(raw, &sources, &known, "jerry", now()).drafted;

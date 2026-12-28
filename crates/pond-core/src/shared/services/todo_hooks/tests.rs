@@ -224,7 +224,7 @@ async fn a_done_todo_is_never_asked_about_again() {
     let rig = rig();
     let mut t = todo(
         TodoKind::Todo,
-        "call Emmanuel",
+        "call Brian",
         &[("repeat", json!({"every": "day", "at": "18:00"}))],
     );
     t.state = TodoState::Done;
@@ -241,7 +241,7 @@ async fn arriving_home_fires_a_place_hook_once_and_marks_the_event_handled() {
     let rig = rig();
     let t = todo(
         TodoKind::Reminder,
-        "call Emmanuel",
+        "call Brian",
         &[(
             "place",
             json!({"place_id": "p-home", "transition": "arrive"}),
@@ -252,7 +252,7 @@ async fn arriving_home_fires_a_place_hook_once_and_marks_the_event_handled() {
     let arrive = |profile: &str, at: DateTime<Utc>| {
         HookEvent::new(Some(profile), "place", "p-home", "arrive", json!({}), at)
     };
-    rig.repo.raise(&arrive("emmanuel", now)).await.unwrap();
+    rig.repo.raise(&arrive("brian", now)).await.unwrap();
     rig.repo.raise(&arrive("jerry", now)).await.unwrap();
     // The geofence flapping a minute later is the same arrival.
     rig.repo
@@ -268,7 +268,7 @@ async fn arriving_home_fires_a_place_hook_once_and_marks_the_event_handled() {
     assert_eq!(report.events, 3);
     assert_eq!(report.pushed, 1);
     let sent = rig.notifier.sent();
-    assert_eq!(sent[0].1.title, "Reminder: call Emmanuel");
+    assert_eq!(sent[0].1.title, "Reminder: call Brian");
     assert_eq!(sent[0].1.body, "When you get home");
     assert!(rig
         .repo

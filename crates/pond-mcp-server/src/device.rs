@@ -953,7 +953,7 @@ mod tests {
         async fn list_devices(&self) -> anyhow::Result<Vec<Device>> {
             Ok(vec![Device {
                 id: "phone-1".into(),
-                name: "Emmanuel's A57".into(),
+                name: "Brian's A57".into(),
                 device_type: "gotg".into(),
                 hostname: None,
                 ip_address: None,
@@ -988,7 +988,7 @@ mod tests {
         let ctx = make_ctx(server.clone()).await;
         let text = tool_text(&server.list_registered_devices(ctx).await.unwrap());
         assert!(
-            text.contains("Emmanuel's A57 (phone running the Goose On The Go companion app)"),
+            text.contains("Brian's A57 (phone running the Goose On The Go companion app)"),
             "{text}"
         );
         assert!(!text.contains("(gotg)"), "{text}");

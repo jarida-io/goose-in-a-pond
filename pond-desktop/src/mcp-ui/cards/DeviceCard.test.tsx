@@ -12,7 +12,7 @@ describe("the devices card in chat", () => {
           devices: [
             { name: "Pond dashboard", is_online: false, device_type: "desktop" },
             { name: "Smart TV", is_online: false, device_type: "tv" },
-            { name: "Emmanuel's A57", is_online: true, device_type: "gotg" },
+            { name: "Brian's A57", is_online: true, device_type: "gotg" },
           ],
         }}
       />,

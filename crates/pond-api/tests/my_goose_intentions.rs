@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 #[path = "support/two_members.rs"]
 mod two_members;
-use two_members::{call, get, pond, Pond, EMMANUEL, JERRY};
+use two_members::{call, get, pond, Pond, BRIAN, JERRY};
 
 /// An intention of `member`'s made `minutes_ago`, waiting as the heartbeat would have left it.
 async fn meant(
@@ -221,7 +221,7 @@ async fn one_member_never_reads_or_withdraws_anothers_intention() {
     .await;
     let theirs = meant(
         &pond,
-        &pond.emmanuel,
+        &pond.brian,
         IntentAct::Refresh,
         "Refresh the Lamu plan",
         Condition::Chat,
@@ -230,14 +230,14 @@ async fn one_member_never_reads_or_withdraws_anothers_intention() {
     )
     .await;
 
-    let seen = get(&pond, EMMANUEL, "/me/intentions").await;
+    let seen = get(&pond, BRIAN, "/me/intentions").await;
     assert_eq!(ids(&seen), [theirs.id.as_str()]);
     assert_eq!(
-        get(&pond, EMMANUEL, "/me/intentions?state=settled").await["intentions"],
+        get(&pond, BRIAN, "/me/intentions?state=settled").await["intentions"],
         json!([])
     );
     let uri = format!("/me/intentions/{}", mine.id);
-    let (status, _) = call(&pond, EMMANUEL, Method::DELETE, &uri, None).await;
+    let (status, _) = call(&pond, BRIAN, Method::DELETE, &uri, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let still = get(&pond, JERRY, "/me/intentions").await;
     assert_eq!(ids(&still), [mine.id.as_str()]);

@@ -22,10 +22,10 @@ use pond_infra::sqlite_reminder::SqliteReminderRepository;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-/// `jerry-token` is Jerry's phone and `emmanuel-token` Emmanuel's.
+/// `jerry-token` is Jerry's phone and `brian-token` Brian's.
 struct TwoPhones {
     jerry: String,
-    emmanuel: String,
+    brian: String,
 }
 
 #[async_trait]
@@ -37,12 +37,12 @@ impl Handshake for TwoPhones {
         anyhow::bail!("pairing is not used by this fixture")
     }
     async fn validate_token(&self, token: &str) -> Result<bool> {
-        Ok(matches!(token, "jerry-token" | "emmanuel-token"))
+        Ok(matches!(token, "jerry-token" | "brian-token"))
     }
     async fn caller_for_token(&self, token: &str) -> Result<Option<TokenCaller>> {
         let device = match token {
             "jerry-token" => &self.jerry,
-            "emmanuel-token" => &self.emmanuel,
+            "brian-token" => &self.brian,
             _ => return Ok(None),
         };
         Ok(Some(TokenCaller {
@@ -68,7 +68,7 @@ async fn pond() -> Pond {
     let pool = state.db.system.clone();
     state.skip_onboarding = true;
     let mut members = Vec::new();
-    for name in ["Jerry", "Emmanuel"] {
+    for name in ["Jerry", "Brian"] {
         let member = state
             .profile_repo
             .create(CreateProfileRequest {
@@ -99,7 +99,7 @@ async fn pond() -> Pond {
     }
     state.handshake = Arc::new(TwoPhones {
         jerry: members[0].1.clone(),
-        emmanuel: members[1].1.clone(),
+        brian: members[1].1.clone(),
     });
     Pond {
         router: build_router(
@@ -178,14 +178,7 @@ async fn a_member_reaches_only_their_own_todos() {
 
     let (_, mine) = call(&p, "jerry-token", Method::GET, "/me/todos", None).await;
     assert_eq!(mine["todos"].as_array().unwrap().len(), 1);
-    let (_, theirs) = call(
-        &p,
-        "emmanuel-token",
-        Method::GET,
-        "/me/todos?state=all",
-        None,
-    )
-    .await;
+    let (_, theirs) = call(&p, "brian-token", Method::GET, "/me/todos?state=all", None).await;
     assert_eq!(theirs["todos"], json!([]));
 
     let path = format!("/me/todos/{id}");
@@ -202,7 +195,7 @@ async fn a_member_reaches_only_their_own_todos() {
             Some(json!({"answer": "done"})),
         ),
     ] {
-        let (status, _) = call(&p, "emmanuel-token", method.clone(), &uri, body).await;
+        let (status, _) = call(&p, "brian-token", method.clone(), &uri, body).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}");
     }
 
@@ -387,7 +380,7 @@ async fn a_second_post_of_an_open_todo_answers_the_one_already_there() {
     let (_, mine) = call(&p, "jerry-token", Method::GET, "/me/todos?state=all", None).await;
     assert_eq!(mine["todos"].as_array().unwrap().len(), 1);
 
-    let (status, theirs) = post("emmanuel-token", json!({"text": "Call the garage"})).await;
+    let (status, theirs) = post("brian-token", json!({"text": "Call the garage"})).await;
     assert_eq!(
         status,
         StatusCode::CREATED,
@@ -495,7 +488,7 @@ async fn places_are_hook_sources_and_the_phones_geofence_is_queued() {
         presence["events"][0],
         json!({"id": "arrive", "label": "You get home"})
     );
-    let (_, theirs) = call(&p, "emmanuel-token", Method::GET, "/me/hooks/sources", None).await;
+    let (_, theirs) = call(&p, "brian-token", Method::GET, "/me/hooks/sources", None).await;
     assert_eq!(theirs["places"], json!([]));
 
     let (status, todo) = call(
@@ -505,7 +498,7 @@ async fn places_are_hook_sources_and_the_phones_geofence_is_queued() {
         "/me/todos",
         Some(json!({
             "kind": "reminder",
-            "text": "call Emmanuel",
+            "text": "call Brian",
             "hooks": [{"kind": "place", "spec": {"place_id": place_id, "transition": "arrive"}}],
         })),
     )
@@ -535,7 +528,7 @@ async fn places_are_hook_sources_and_the_phones_geofence_is_queued() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = call(
         &p,
-        "emmanuel-token",
+        "brian-token",
         Method::POST,
         &event,
         Some(json!({"transition": "arrive"})),
@@ -603,7 +596,7 @@ async fn an_offered_mention_becomes_a_reminder_once_or_is_declined() {
     };
     assert!(by_id("r-tomorrow")["due_at"].is_string());
     assert_eq!(by_id("r-vague")["due_at"], Value::Null);
-    let (_, none) = call(&p, "emmanuel-token", Method::GET, "/me/todos/offers", None).await;
+    let (_, none) = call(&p, "brian-token", Method::GET, "/me/todos/offers", None).await;
     assert_eq!(none["offers"], json!([]));
 
     let (status, refused) = call(
@@ -656,7 +649,7 @@ async fn an_offered_mention_becomes_a_reminder_once_or_is_declined() {
 
     let (status, _) = call(
         &p,
-        "emmanuel-token",
+        "brian-token",
         Method::POST,
         "/me/todos/offers/r-no/decline",
         None,

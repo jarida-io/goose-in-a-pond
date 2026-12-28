@@ -24867,12 +24867,12 @@ mod tests {
     fn a_linked_member_with_no_preferred_name_is_named_by_their_display_name() {
         let ctx = particulars_for(
             true,
-            "Emmanuel Charles Oyugi",
+            "Brian Kiprono Mutai",
             &std::collections::HashMap::new(),
         );
         assert_eq!(
             ctx.speaker_name.as_deref(),
-            Some("Emmanuel Charles Oyugi"),
+            Some("Brian Kiprono Mutai"),
             "a member who never set a preferred name reaches the model unnamed again"
         );
     }

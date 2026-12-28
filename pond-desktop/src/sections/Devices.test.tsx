@@ -152,11 +152,11 @@ describe("Devices section — Matter devices", () => {
 
   it("shows a phone icon for the GOTG mobile companion, not a computer", async () => {
     (api.listDevices as ReturnType<typeof vi.fn>).mockResolvedValue([
-      { id: "phone-1", name: "Emmanuel's Phone", device_type: "gotg", is_online: true },
+      { id: "phone-1", name: "Brian's Phone", device_type: "gotg", is_online: true },
     ]);
 
     const { container } = renderDevices();
-    await screen.findByText("Emmanuel's Phone");
+    await screen.findByText("Brian's Phone");
 
     expect(container.querySelector(".lucide-smartphone")).toBeTruthy();
     expect(container.querySelector(".lucide-monitor")).toBeNull();

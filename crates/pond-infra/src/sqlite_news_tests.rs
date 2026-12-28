@@ -7,7 +7,7 @@ use pond_core::user_data::domain::fact_sheet::{FactCategory, FactLine};
 async fn store() -> (SqliteNewsStore, Pool<Sqlite>, tempfile::TempDir) {
     let tmp = tempfile::tempdir().unwrap();
     let db = Database::init(tmp.path()).await.unwrap();
-    for (id, name) in [("jerry", "Jerry"), ("emmanuel", "Emmanuel")] {
+    for (id, name) in [("jerry", "Jerry"), ("brian", "Brian")] {
         sqlx::query("INSERT INTO profiles (id, display_name) VALUES (?, ?)")
             .bind(id)
             .bind(name)
@@ -105,7 +105,7 @@ async fn settings_default_until_saved_and_the_book_follows_a_pass() {
     news.save_settings("jerry", &mine).await.unwrap();
     assert_eq!(news.settings("jerry").await.unwrap(), mine);
     assert_eq!(
-        news.settings("emmanuel").await.unwrap(),
+        news.settings("brian").await.unwrap(),
         NewsSettings::default()
     );
 
@@ -163,7 +163,7 @@ async fn interests_read_as_their_table_writes_them_and_the_portrait_comes_from_t
     )
     .await;
     seed_interest(
-        &pool, "i3", "emmanuel", "Football", "[]", "both", false, 1, true,
+        &pool, "i3", "brian", "Football", "[]", "both", false, 1, true,
     )
     .await;
     let facts = SqliteFactSheetRepository::new(pool.clone());
@@ -185,7 +185,7 @@ async fn interests_read_as_their_table_writes_them_and_the_portrait_comes_from_t
     assert_eq!(portrait.summary, "Runs Jarida.");
     assert_eq!(portrait.into, vec!["MCP"]);
     assert_eq!(portrait.working_on, vec!["GIAP"]);
-    assert_eq!(news.portrait("emmanuel").await.unwrap(), None);
+    assert_eq!(news.portrait("brian").await.unwrap(), None);
     assert!(news
         .book("jerry")
         .await
@@ -219,7 +219,7 @@ async fn a_page_is_kept_once_and_lists_leave_out_what_was_called_wrong() {
     assert!(news
         .add_story(&story(
             "s1e",
-            "emmanuel",
+            "brian",
             "https://nation.africa/a",
             "x",
             at(7)
@@ -248,7 +248,7 @@ async fn a_page_is_kept_once_and_lists_leave_out_what_was_called_wrong() {
         .collect();
     assert_eq!(since, vec!["s3", "s2"]);
     assert_eq!(news.story("jerry", "s1").await.unwrap().unwrap(), first);
-    assert!(news.story("emmanuel", "s1").await.unwrap().is_none());
+    assert!(news.story("brian", "s1").await.unwrap().is_none());
     assert!(news
         .has_page("jerry", &url_key("http://nation.africa/a/"))
         .await
@@ -339,7 +339,7 @@ async fn every_digest_is_kept_one_a_day() {
         news.digest("jerry", "d8").await.unwrap().unwrap(),
         digest("d8", 8, 4)
     );
-    assert!(news.digest("emmanuel", "d8").await.unwrap().is_none());
+    assert!(news.digest("brian", "d8").await.unwrap().is_none());
     assert_eq!(news.latest_digest("jerry").await.unwrap().unwrap().id, "d9");
     assert_eq!(
         news.digest_on("jerry", NaiveDate::from_ymd_opt(2026, 11, 8).unwrap())

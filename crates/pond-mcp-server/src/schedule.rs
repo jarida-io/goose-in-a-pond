@@ -1503,7 +1503,7 @@ mod private_reminder_tests {
         let id = stored.0.lock().unwrap()[0].id.clone();
         let other = ScheduleMcpServer::new(stored.clone(), Arc::new(MockSettingsRepository::new()))
             .with_speaker_authority(Some(Arc::new(FixedSpeaker {
-                scope: Some(ProfileScope::Owner("emmanuel".into())),
+                scope: Some(ProfileScope::Owner("brian".into())),
                 sole: None,
             })));
         let reply = other

@@ -277,7 +277,7 @@ mod tests {
         );
         let mut item = repo.get("jerry", "c1").await.unwrap().unwrap();
         assert_eq!(item.status, CartStatus::Checking);
-        assert!(repo.get("emmanuel", "c1").await.unwrap().is_none());
+        assert!(repo.get("brian", "c1").await.unwrap().is_none());
         item.title = "Ramtons kettle".into();
         item.price = Some(1799.0);
         item.currency = Some("KES".into());
@@ -314,7 +314,7 @@ mod tests {
             history.iter().map(|p| p.price).collect::<Vec<_>>(),
             vec![1799.0, 1599.0]
         );
-        assert!(!repo.delete("emmanuel", "c1").await.unwrap());
+        assert!(!repo.delete("brian", "c1").await.unwrap());
         assert!(repo.delete("jerry", "c1").await.unwrap());
         assert!(repo.history("c1", 60).await.unwrap().is_empty());
     }
