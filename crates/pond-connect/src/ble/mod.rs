@@ -149,7 +149,7 @@ mod tests {
         assert_eq!(display_name(id, Some("EXILE'S GIAP")), "EXILE'S GIAP");
         assert_eq!(display_name(id, Some("  ")), "Pond fbc2");
         assert_eq!(display_name(id, None), "Pond fbc2");
-        let long = "The Oyugi household's pond by the front door";
+        let long = "The Mutai household's pond by the front door";
         let cut = display_name(id, Some(long));
         assert!(cut.len() <= MAX_LOCAL_NAME_BYTES, "{cut}");
         assert!(long.starts_with(&cut));

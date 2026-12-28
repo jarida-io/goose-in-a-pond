@@ -214,7 +214,7 @@ pub fn spawn() {
 mod tests {
     use super::*;
 
-    const SPEAKER: &str = "Device 0F:A1:83:99:64:30 (public)
+    const SPEAKER: &str = "Device AA:BB:CC:00:02:30 (public)
 	Name: Beat Pro
 	Alias: Beat Pro
 	Class: 0x00240404
@@ -226,9 +226,9 @@ mod tests {
 	UUID: Audio Sink                (0000110b-0000-1000-8000-00805f9b34fb)
 	UUID: A/V Remote Control        (0000110e-0000-1000-8000-00805f9b34fb)";
 
-    const PHONE: &str = "Device 70:4E:E0:F4:2E:EC (public)
-	Name: Emmanuel's A57
-	Alias: Emmanuel's A57
+    const PHONE: &str = "Device AA:BB:CC:00:04:EC (public)
+	Name: Brian's A57
+	Alias: Brian's A57
 	Icon: phone
 	Paired: yes
 	Trusted: yes
@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn a_trusted_speaker_that_dropped_is_reconnected() {
-        let speaker = parse_info("0F:A1:83:99:64:30", SPEAKER);
+        let speaker = parse_info("AA:BB:CC:00:02:30", SPEAKER);
         assert_eq!(speaker.name, "Beat Pro");
         assert!(speaker.takes_audio && speaker.trusted && !speaker.connected);
         assert!(wants_reconnect(&speaker, false));
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn a_phone_is_never_reconnected() {
-        let phone = parse_info("70:4E:E0:F4:2E:EC", PHONE);
+        let phone = parse_info("AA:BB:CC:00:04:EC", PHONE);
         assert!(phone.phone);
         assert!(!phone.takes_audio, "a phone is an audio source, not a sink");
         assert!(!wants_reconnect(&phone, false));
@@ -255,15 +255,15 @@ mod tests {
 
     #[test]
     fn what_the_household_let_go_stays_disconnected() {
-        let speaker = parse_info("0F:A1:83:99:64:30", SPEAKER);
+        let speaker = parse_info("AA:BB:CC:00:02:30", SPEAKER);
         assert!(!wants_reconnect(&speaker, true));
         let untrusted = parse_info(
-            "0F:A1:83:99:64:30",
+            "AA:BB:CC:00:02:30",
             &SPEAKER.replace("Trusted: yes", "Trusted: no"),
         );
         assert!(!wants_reconnect(&untrusted, false));
         let connected = parse_info(
-            "0F:A1:83:99:64:30",
+            "AA:BB:CC:00:02:30",
             &SPEAKER.replace("Connected: no", "Connected: yes"),
         );
         assert!(!wants_reconnect(&connected, false));
@@ -281,10 +281,10 @@ mod tests {
     #[test]
     fn the_paired_list_yields_addresses() {
         let list =
-            "Device 70:4E:E0:F4:2E:EC Emmanuel's A57\nDevice 0F:A1:83:99:64:30 Beat Pro\nnoise\n";
+            "Device AA:BB:CC:00:04:EC Brian's A57\nDevice AA:BB:CC:00:02:30 Beat Pro\nnoise\n";
         assert_eq!(
             parse_paired(list),
-            ["70:4E:E0:F4:2E:EC", "0F:A1:83:99:64:30"]
+            ["AA:BB:CC:00:04:EC", "AA:BB:CC:00:02:30"]
         );
     }
 
