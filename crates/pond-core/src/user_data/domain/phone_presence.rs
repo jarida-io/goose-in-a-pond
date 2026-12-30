@@ -223,7 +223,7 @@ mod tests {
             device_id: device_id.into(),
             profile_id: profile_id.into(),
             bluetooth_address: "70:4E:E0:F4:2E:EC".into(),
-            bluetooth_name: "Emmanuel's A57".into(),
+            bluetooth_name: "Brian's A57".into(),
             linked_at: at(0),
         }
     }
@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn a_phone_home_when_the_pond_starts_is_not_an_arrival() {
         let mut t = PresenceTracker::new();
-        let p = phone("p", "emmanuel");
+        let p = phone("p", "brian");
         assert_eq!(t.observe(&p, true, at(0)), Some(PresenceTransition::Home));
         assert_eq!(t.observe(&p, true, at(1)), None);
         assert_eq!(t.status("p"), (true, Some(at(1))));
@@ -240,7 +240,7 @@ mod tests {
     #[test]
     fn a_missed_answer_or_two_is_not_a_departure() {
         let mut t = PresenceTracker::new();
-        let p = phone("p", "emmanuel");
+        let p = phone("p", "brian");
         t.observe(&p, true, at(0));
         assert_eq!(t.observe(&p, false, at(3)), None);
         assert_eq!(t.observe(&p, false, at(9)), None);
@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn ten_silent_minutes_is_a_departure_and_the_next_answer_an_arrival() {
         let mut t = PresenceTracker::new();
-        let p = phone("p", "emmanuel");
+        let p = phone("p", "brian");
         t.observe(&p, true, at(0));
         assert_eq!(
             t.observe(&p, false, at(10)),
@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn a_phone_away_when_the_pond_starts_arrives_later_and_never_departs() {
         let mut t = PresenceTracker::new();
-        let p = phone("p", "emmanuel");
+        let p = phone("p", "brian");
         assert_eq!(t.observe(&p, false, at(0)), None);
         assert_eq!(t.observe(&p, false, at(60)), None);
         assert_eq!(
@@ -283,12 +283,12 @@ mod tests {
     #[test]
     fn a_phone_unlinked_at_home_leaves_its_member_unknown_once() {
         let mut t = PresenceTracker::new();
-        let p = phone("p", "emmanuel");
+        let p = phone("p", "brian");
         t.observe(&p, true, at(0));
         assert_eq!(t.keep_only(std::slice::from_ref(&p)), []);
         assert_eq!(
             t.keep_only(&[]),
-            [("p".to_string(), "emmanuel".to_string())]
+            [("p".to_string(), "brian".to_string())]
         );
         assert_eq!(t.keep_only(&[]), []);
         assert_eq!(t.status("p"), (false, None));
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn a_member_with_another_phone_at_home_stays_home() {
         let mut t = PresenceTracker::new();
-        let (one, two) = (phone("one", "emmanuel"), phone("two", "emmanuel"));
+        let (one, two) = (phone("one", "brian"), phone("two", "brian"));
         t.observe(&one, true, at(0));
         t.observe(&two, true, at(0));
         assert_eq!(t.keep_only(std::slice::from_ref(&two)), []);
@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn a_phone_linked_to_a_new_address_starts_fresh() {
         let mut t = PresenceTracker::new();
-        let old = phone("p", "emmanuel");
+        let old = phone("p", "brian");
         t.observe(&old, true, at(0));
         let new = PhoneLink {
             bluetooth_address: "AA:BB:CC:DD:EE:FF".into(),

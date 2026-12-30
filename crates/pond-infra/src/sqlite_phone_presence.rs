@@ -189,7 +189,7 @@ mod tests {
         links.unlink("phone-1").await.unwrap();
         assert!(!links.may_be_another_members(&by_address).await.unwrap());
         let by_name = PhoneLink {
-            bluetooth_name: " emmanuel's a57 ".into(),
+            bluetooth_name: " brian's a57 ".into(),
             ..link(&other, "70:4E:E0:F4:2E:EC")
         };
         assert!(

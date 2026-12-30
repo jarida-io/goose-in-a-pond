@@ -472,7 +472,7 @@ pub(crate) struct VisionConfigUpdateRequest {
 
 /// One extra camera as a client sends it back: `GET` hides its password and its audio address, so
 /// what a client could not have seen is kept from the stored one.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 struct ExtraCameraUpdate {
     id: String,
     url: String,

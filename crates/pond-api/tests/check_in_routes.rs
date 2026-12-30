@@ -6,7 +6,7 @@ mod two_members;
 use axum::http::{Method, StatusCode};
 use chrono::{Duration, NaiveDate, Utc};
 use serde_json::{json, Value};
-use two_members::{call, get, pond, Pond, EMMANUEL, JERRY};
+use two_members::{call, get, pond, Pond, BRIAN, JERRY};
 
 const NOTE: &str = "knee hurts on the stairs";
 
@@ -50,7 +50,7 @@ async fn check_ins_are_off_until_the_member_turns_them_on() {
     assert!(next > Utc::now() && next <= Utc::now() + Duration::days(7));
     assert_eq!(get(&pond, JERRY, "/me/check-ins").await["plan"], saved);
     assert_eq!(
-        get(&pond, EMMANUEL, "/me/check-ins").await["plan"]["on"],
+        get(&pond, BRIAN, "/me/check-ins").await["plan"]["on"],
         false
     );
 
@@ -129,18 +129,18 @@ async fn answers_are_kept_once_a_day_and_read_back_as_trends() {
 async fn one_member_never_reads_or_deletes_anothers_check_ins() {
     let pond = pond(false).await;
     let mine = answered(&pond, JERRY, json!({"answers": {"mood": 1}, "note": NOTE})).await;
-    answered(&pond, EMMANUEL, json!({"answers": {"mood": 5}})).await;
-    let theirs = get(&pond, EMMANUEL, "/me/check-ins").await;
+    answered(&pond, BRIAN, json!({"answers": {"mood": 5}})).await;
+    let theirs = get(&pond, BRIAN, "/me/check-ins").await;
     assert_eq!(theirs["today"]["entry"]["answers"], json!({"mood": 5}));
     assert!(!theirs.to_string().contains(NOTE));
 
     let uri = format!("/me/check-ins/{}", mine["id"].as_str().unwrap());
-    let (status, _) = call(&pond, EMMANUEL, Method::DELETE, &uri, None).await;
+    let (status, _) = call(&pond, BRIAN, Method::DELETE, &uri, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = call(&pond, EMMANUEL, Method::DELETE, "/me/check-ins", None).await;
+    let (status, _) = call(&pond, BRIAN, Method::DELETE, "/me/check-ins", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(
-        get(&pond, EMMANUEL, "/me/check-ins").await["today"]["entry"],
+        get(&pond, BRIAN, "/me/check-ins").await["today"]["entry"],
         Value::Null
     );
     assert_eq!(
@@ -180,14 +180,14 @@ async fn an_unlinked_phone_is_refused_even_where_one_member_lives_alone() {
     let pond = pond(false).await;
     let mine = answered(&pond, JERRY, json!({"answers": {"mood": 1}, "note": NOTE})).await;
     sqlx::query("UPDATE devices SET profile_id = NULL WHERE profile_id = ?")
-        .bind(&pond.emmanuel)
+        .bind(&pond.brian)
         .execute(&pond.pool)
         .await
         .unwrap();
-    pond.profiles.delete(&pond.emmanuel).await.unwrap();
-    let (status, said) = call(&pond, EMMANUEL, Method::GET, "/me/todos", None).await;
+    pond.profiles.delete(&pond.brian).await.unwrap();
+    let (status, said) = call(&pond, BRIAN, Method::GET, "/me/todos", None).await;
     assert_eq!(status, StatusCode::OK, "the only member's: {said}");
-    refused_everywhere(&pond, EMMANUEL, "not_linked").await;
+    refused_everywhere(&pond, BRIAN, "not_linked").await;
     assert_eq!(
         get(&pond, JERRY, "/me/check-ins").await["today"]["entry"],
         mine

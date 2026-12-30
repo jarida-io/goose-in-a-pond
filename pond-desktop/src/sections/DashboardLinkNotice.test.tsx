@@ -55,11 +55,11 @@ describe("DashboardLinkNotice", () => {
   it("keeps watching a request made before the page was reloaded", async () => {
     const onLinked = vi.fn();
     const api = fakeApi([
-      { ...nobodys, pending: { request_id: "r1", profile_id: "emmanuel", name: "Emmanuel", expires_at: "x" } },
-      { ...nobodys, linked_to: { id: "emmanuel", name: "Emmanuel" }, members: [] },
+      { ...nobodys, pending: { request_id: "r1", profile_id: "brian", name: "Brian", expires_at: "x" } },
+      { ...nobodys, linked_to: { id: "brian", name: "Brian" }, members: [] },
     ]);
     render(<DashboardLinkNotice api={api} onLinked={onLinked} pollMs={10} />);
-    expect(await screen.findByText(/Asked Emmanuel/)).toBeTruthy();
+    expect(await screen.findByText(/Asked Brian/)).toBeTruthy();
     await waitFor(() => expect(onLinked).toHaveBeenCalledTimes(1));
   });
 
