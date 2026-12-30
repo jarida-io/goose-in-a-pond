@@ -208,7 +208,7 @@ fn jerrys_memories() -> Vec<String> {
     [
         "Jerry is speaking at MCP Dev Summit Nairobi on 19-20 November.",
         "Jerry is shopping for a Toyota Fielder under KSh 1.2 million on Kilimall, Autochek and Jiji.",
-        "Jerry lives with his best friend Emmanuel Oyugi.",
+        "Jerry lives with his best friend Brian Mutai.",
         "Jerry is lactose intolerant.",
         "Jerry dislikes fake-turbo exhaust whistles on cars.",
         "Jerry speaks English and Swahili.",

@@ -14,7 +14,7 @@
 //! - **`auto` reviews what can be checked.** In `auto` mode only a turn that called tools is
 //!   reviewed, against those results ([`should_review`]). An answer from the model's own
 //!   knowledge or the household's memory gives the reviewer nothing to check it against, and it
-//!   was exactly such an answer ("Your girlfriend is Arlene") that a review once replaced with
+//!   was exactly such an answer ("Your sister is Halima") that a review once replaced with
 //!   "As an AI I have no access to your personal life".
 //!
 //! `review_max_rounds` and `review_pass_threshold` are read from settings on every review.
@@ -381,7 +381,7 @@ mod tests {
             "As an AI, I have no access to your personal life."
         ));
         assert!(is_non_answer("I don\u{2019}t have access to that."));
-        assert!(!is_non_answer("Your girlfriend is Arlene."));
+        assert!(!is_non_answer("Your sister is Halima."));
     }
 
     #[test]
@@ -394,7 +394,7 @@ mod tests {
     #[test]
     fn a_refusal_never_replaces_an_answer() {
         assert!(!accept_revision(
-            "Your girlfriend is Arlene.",
+            "Your sister is Halima.",
             1,
             "As an AI I have no access to your personal life.",
             5
@@ -427,11 +427,11 @@ mod tests {
         ]);
         let r = reviewer(provider.clone(), 3, 2).await;
         let result = r
-            .review("Who is my girlfriend?", "Your girlfriend is Arlene.", &[])
+            .review("Who is my sister?", "Your sister is Halima.", &[])
             .await
             .unwrap();
         assert_eq!(result.outcome, ReviewOutcome::KeptOriginal);
-        assert_eq!(result.final_answer, "Your girlfriend is Arlene.");
+        assert_eq!(result.final_answer, "Your sister is Halima.");
         assert!(!result.was_revised());
     }
 

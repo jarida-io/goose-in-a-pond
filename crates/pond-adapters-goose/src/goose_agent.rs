@@ -3710,7 +3710,7 @@ impl GooseAdapter {
                `delete_vision_automation` for motion, person, or `face:<profile_id>` triggers.\n\
              - To-dos, reminders, timers & schedules (`giap-schedule`): Use `add_reminder` when the \
                person asks to be reminded of something or to put something on their to-dos, at a \
-               time, on a repeat or at a place ('remind me to call Emmanuel when I get home', \
+               time, on a repeat or at a place ('remind me to call Benjamin when I get home', \
                'add renew the logbook to my to-dos'); `list_todos` and `complete_todo` read and \
                tick off that list. Use `set_timer` only for a countdown ('set a timer for 10 \
                minutes'), `create_schedule` for something you do yourself again and again \

@@ -87,7 +87,7 @@ describe("Pairing for a household member", () => {
     };
     vi.mocked(api.listProfiles).mockResolvedValue({
       profiles: [
-        { ...base, id: "emmanuel", display_name: "Emmanuel Charles Oyugi" },
+        { ...base, id: "brian", display_name: "Brian Kiprono Mutai" },
         { ...base, id: "jerry", display_name: "Jerry" },
       ],
     });
@@ -105,26 +105,26 @@ describe("Pairing for a household member", () => {
 
   it("issues a fresh code for the member chosen, and says whose it makes the device", async () => {
     vi.mocked(api.getPairingCode).mockResolvedValue(code("111111", null));
-    vi.mocked(api.issuePairingCode).mockResolvedValue(code("222222", "emmanuel"));
+    vi.mocked(api.issuePairingCode).mockResolvedValue(code("222222", "brian"));
     render(<Pairing />);
     const picker = (await screen.findByLabelText("Who will use this device?")) as HTMLSelectElement;
     await waitFor(() => expect(picker.disabled).toBe(false));
 
-    fireEvent.change(picker, { target: { value: "emmanuel" } });
+    fireEvent.change(picker, { target: { value: "brian" } });
 
     await waitFor(() =>
-      expect(api.issuePairingCode).toHaveBeenCalledWith({ profile_id: "emmanuel" }),
+      expect(api.issuePairingCode).toHaveBeenCalledWith({ profile_id: "brian" }),
     );
-    expect(await screen.findByText(/becomes Emmanuel Charles Oyugi's/)).toBeTruthy();
+    expect(await screen.findByText(/becomes Brian Kiprono Mutai's/)).toBeTruthy();
     expect(screen.getByText("222222")).toBeTruthy();
   });
 
   it("asks for nobody explicitly, so a household of one can still pair a guest", async () => {
-    vi.mocked(api.getPairingCode).mockResolvedValue(code("111111", "emmanuel"));
+    vi.mocked(api.getPairingCode).mockResolvedValue(code("111111", "brian"));
     vi.mocked(api.issuePairingCode).mockResolvedValue(code("333333", null));
     render(<Pairing />);
     const picker = (await screen.findByLabelText("Who will use this device?")) as HTMLSelectElement;
-    await waitFor(() => expect(picker.value).toBe("emmanuel"));
+    await waitFor(() => expect(picker.value).toBe("brian"));
 
     fireEvent.change(picker, { target: { value: "" } });
 
@@ -163,10 +163,10 @@ describe("Pairing for a household member", () => {
       locked: true, enforced: true, owner_profile_id: "e", has_recovery_pin: false, owner_has_a_phone: true,
       min_pin_digits: 6, can_change: true,
     } as never);
-    vi.mocked(api.listPairingRequests).mockResolvedValue({ requests: [{ id: "r1", device_name: "Arlene's S22", client_type: "gotg" }] } as never);
+    vi.mocked(api.listPairingRequests).mockResolvedValue({ requests: [{ id: "r1", device_name: "Halima's S22", client_type: "gotg" }] } as never);
     vi.mocked(api.approvePairingRequest).mockResolvedValue(undefined as never);
     render(<Pairing />);
-    expect(await screen.findByText("Arlene's S22")).toBeTruthy();
+    expect(await screen.findByText("Halima's S22")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Accept/ }));
     await waitFor(() => expect(api.approvePairingRequest).toHaveBeenCalledWith("r1"));
   });

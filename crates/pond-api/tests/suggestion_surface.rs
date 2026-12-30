@@ -654,7 +654,7 @@ async fn the_engine_offers_its_member_what_waits_on_them() {
     let mut home = FactLine::new(
         &jerry,
         FactCategory::Home,
-        "Lives in Ndenderu with family",
+        "Lives in Naivasha with family",
         Confidence::Sure,
         FactSource::new(FactSourceKind::Memory, Some("m1")),
         chrono::Utc::now(),
@@ -664,7 +664,7 @@ async fn the_engine_offers_its_member_what_waits_on_them() {
     let facts = pond_infra::sqlite_fact_sheet::SqliteFactSheetRepository::new(h.pool.clone());
     assert!(facts.write(&home).await.unwrap().is_some());
     let mut settings = h.settings.get().await.unwrap();
-    settings.weather_location_name = "Ndenderu".to_string();
+    settings.weather_location_name = "Naivasha".to_string();
     h.settings.update(&settings).await.unwrap();
 
     let (status, body) = get_json(&h.app, "/api/v1/suggestions").await;
@@ -694,7 +694,7 @@ async fn the_engine_offers_its_member_what_waits_on_them() {
     let hint = the_one(&body, "fact_hint").unwrap();
     assert_eq!(
         hint["prompt"],
-        "What's the weather in Ndenderu this weekend?"
+        "What's the weather in Naivasha this weekend?"
     );
 }
 

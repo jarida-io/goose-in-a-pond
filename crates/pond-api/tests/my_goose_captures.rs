@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 #[path = "support/two_members.rs"]
 mod two_members;
-use two_members::{base64_of, call, get, jpeg, png, pond, send, Pond, EMMANUEL, JERRY};
+use two_members::{base64_of, call, get, jpeg, png, pond, send, Pond, BRIAN, JERRY};
 
 fn picture(kind: &str, bytes: &[u8], mime_type: &str) -> Value {
     json!({"image": base64_of(bytes), "mime_type": mime_type, "kind": kind})
@@ -185,7 +185,7 @@ async fn the_same_picture_sent_twice_is_stored_once() {
 
     let (status, _) = sent(
         &pond,
-        EMMANUEL,
+        BRIAN,
         picture("screenshot", &jpeg(7), "image/jpeg"),
         None,
     )
@@ -231,7 +231,7 @@ async fn turning_screenshots_off_refuses_them_and_clears_the_ones_waiting() {
     sent(&pond, JERRY, picture("photo", &png(3), "image/png"), None).await;
     sent(
         &pond,
-        EMMANUEL,
+        BRIAN,
         picture("screenshot", &png(4), "image/png"),
         None,
     )
@@ -266,7 +266,7 @@ async fn turning_screenshots_off_refuses_them_and_clears_the_ones_waiting() {
     assert_eq!(
         pond.stores
             .captures
-            .count_pending(&pond.emmanuel)
+            .count_pending(&pond.brian)
             .await
             .unwrap(),
         1
@@ -332,7 +332,7 @@ async fn the_older_screenshots_preference_still_counts_until_the_member_chooses_
         false
     );
     assert_eq!(
-        get(&pond, EMMANUEL, "/me/captures").await["settings"]["screenshots"],
+        get(&pond, BRIAN, "/me/captures").await["settings"]["screenshots"],
         true,
         "a member who never chose has them on"
     );
@@ -395,11 +395,11 @@ async fn a_photo_is_taken_from_a_chosen_album_or_when_shared_by_hand() {
     );
     let (status, _) = sent(&pond, JERRY, photo(2), None).await;
     assert_eq!(status, StatusCode::ACCEPTED, "shared by hand");
-    let (status, _) = sent(&pond, EMMANUEL, photo(3), Some("Receipts")).await;
+    let (status, _) = sent(&pond, BRIAN, photo(3), Some("Receipts")).await;
     assert_eq!(
         status,
         StatusCode::CONFLICT,
-        "Jerry's albums are not Emmanuel's"
+        "Jerry's albums are not Brian's"
     );
 
     let too_many: Vec<String> = (0..21).map(|n| format!("Album {n}")).collect();
@@ -493,21 +493,21 @@ async fn one_member_never_reads_or_deletes_anothers_capture_or_its_picture() {
     .await;
 
     assert_eq!(
-        get(&pond, EMMANUEL, "/me/captures").await["captures"],
+        get(&pond, BRIAN, "/me/captures").await["captures"],
         json!([])
     );
     assert_eq!(
-        picture_of(&pond, EMMANUEL, &mine.id).await.0,
+        picture_of(&pond, BRIAN, &mine.id).await.0,
         StatusCode::NOT_FOUND
     );
     let uri = format!("/me/captures/{}", mine.id);
-    let (status, _) = call(&pond, EMMANUEL, Method::DELETE, &uri, None).await;
+    let (status, _) = call(&pond, BRIAN, Method::DELETE, &uri, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = call(&pond, EMMANUEL, Method::DELETE, "/me/captures", None).await;
+    let (status, _) = call(&pond, BRIAN, Method::DELETE, "/me/captures", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, off) = call(
         &pond,
-        EMMANUEL,
+        BRIAN,
         Method::PUT,
         "/me/captures/settings",
         Some(json!({"screenshots": false})),
@@ -584,13 +584,7 @@ async fn a_picture_is_refused_for_what_it_is_or_when_enough_are_waiting() {
     let (status, full) = sent(&pond, JERRY, picture("photo", &png(99), "image/png"), None).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{full}");
     assert_eq!(pond.picture_files().len(), 30);
-    let (status, _) = sent(
-        &pond,
-        EMMANUEL,
-        picture("photo", &png(99), "image/png"),
-        None,
-    )
-    .await;
+    let (status, _) = sent(&pond, BRIAN, picture("photo", &png(99), "image/png"), None).await;
     assert_eq!(
         status,
         StatusCode::ACCEPTED,

@@ -119,8 +119,9 @@ impl About {
             "job" | "occupation" | "role" | "career" | "school" | "studies" => Self::Work,
             "address" | "house" | "lives" | "city" | "hometown" => Self::Home,
             "languages" => Self::Language,
-            "spouse" | "wife" | "husband" | "girlfriend" | "boyfriend" | "relationship"
-            | "dating" => Self::Partner,
+            "spouse" | "wife" | "husband" | "sister" | "boyfriend" | "relationship" | "dating" => {
+                Self::Partner
+            }
             "children" | "kid" | "kids" | "son" | "daughter" => Self::Child,
             "pets" => Self::Pet,
             "relative" | "relatives" | "parent" | "parents" | "sibling" | "siblings"

@@ -37,12 +37,12 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 const JERRY: &str = "jerry-token";
-const EMMANUEL: &str = "emmanuel-token";
+const BRIAN: &str = "brian-token";
 
-/// `jerry-token` is Jerry's phone and `emmanuel-token` Emmanuel's.
+/// `jerry-token` is Jerry's phone and `brian-token` Brian's.
 struct TwoPhones {
     jerry: String,
-    emmanuel: String,
+    brian: String,
 }
 
 #[async_trait]
@@ -54,12 +54,12 @@ impl Handshake for TwoPhones {
         anyhow::bail!("pairing is not used by this fixture")
     }
     async fn validate_token(&self, token: &str) -> Result<bool> {
-        Ok(matches!(token, JERRY | EMMANUEL))
+        Ok(matches!(token, JERRY | BRIAN))
     }
     async fn caller_for_token(&self, token: &str) -> Result<Option<TokenCaller>> {
         let device = match token {
             JERRY => &self.jerry,
-            EMMANUEL => &self.emmanuel,
+            BRIAN => &self.brian,
             _ => return Ok(None),
         };
         Ok(Some(TokenCaller {
@@ -75,7 +75,7 @@ impl Handshake for TwoPhones {
 struct Pond {
     router: axum::Router,
     jerry: String,
-    emmanuel: String,
+    brian: String,
     stores: EngineStores,
     tasks: SqliteLongTaskRepository,
     interests: SqliteInterestRepository,
@@ -88,7 +88,7 @@ async fn pond() -> Pond {
     let pool = state.db.system.clone();
     state.skip_onboarding = true;
     let mut members = Vec::new();
-    for name in ["Jerry", "Emmanuel"] {
+    for name in ["Jerry", "Brian"] {
         let member = state
             .profile_repo
             .create(CreateProfileRequest {
@@ -119,7 +119,7 @@ async fn pond() -> Pond {
     }
     state.handshake = Arc::new(TwoPhones {
         jerry: members[0].1.clone(),
-        emmanuel: members[1].1.clone(),
+        brian: members[1].1.clone(),
     });
     let stores = state.engine.clone();
     Pond {
@@ -128,7 +128,7 @@ async fn pond() -> Pond {
             std::path::PathBuf::from("pond-desktop/dist"),
         ),
         jerry: members[0].0.clone(),
-        emmanuel: members[1].0.clone(),
+        brian: members[1].0.clone(),
         stores,
         tasks: SqliteLongTaskRepository::new(pool.clone()),
         interests: SqliteInterestRepository::new(pool),
@@ -847,18 +847,12 @@ async fn one_member_never_reads_or_changes_anothers_anchor_deliverable_or_questi
     .await;
     job_for(&p, &plan, JobClass::Open).await;
 
+    assert_eq!(get(&p, BRIAN, "/me/anchors").await, json!({"anchors": []}));
     assert_eq!(
-        get(&p, EMMANUEL, "/me/anchors").await,
-        json!({"anchors": []})
-    );
-    assert_eq!(
-        get(&p, EMMANUEL, "/me/questions").await,
+        get(&p, BRIAN, "/me/questions").await,
         json!({"batches": []})
     );
-    assert_eq!(
-        get(&p, EMMANUEL, "/me/engine/jobs").await,
-        json!({"jobs": []})
-    );
+    assert_eq!(get(&p, BRIAN, "/me/engine/jobs").await, json!({"jobs": []}));
     let (anchor, deliverable, question) = (
         format!("/me/anchors/{trip}"),
         format!("/me/deliverables/{}", plan.id),
@@ -877,7 +871,7 @@ async fn one_member_never_reads_or_changes_anothers_anchor_deliverable_or_questi
         (
             Method::PUT,
             format!("{anchor}/shares"),
-            Some(json!({"profile_ids": [p.emmanuel]})),
+            Some(json!({"profile_ids": [p.brian]})),
         ),
         (Method::GET, deliverable.clone(), None),
         (Method::GET, format!("{deliverable}/file"), None),
@@ -895,7 +889,7 @@ async fn one_member_never_reads_or_changes_anothers_anchor_deliverable_or_questi
         ),
         (Method::POST, format!("{question}/skip"), None),
     ] {
-        let (status, body) = call(&p, EMMANUEL, method, &uri, body).await;
+        let (status, body) = call(&p, BRIAN, method, &uri, body).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{uri}: {body}");
     }
 
@@ -907,7 +901,7 @@ async fn one_member_never_reads_or_changes_anothers_anchor_deliverable_or_questi
     assert_eq!(mine.state, DeliverableState::Ready);
     assert!(mine.is_unseen());
     assert_eq!(question_state(&p, &budget.id).await, QuestionState::Open);
-    assert!(rules(&p, EMMANUEL).await.is_empty());
+    assert!(rules(&p, BRIAN).await.is_empty());
     assert!(rules(&p, JERRY).await.is_empty());
     assert_eq!(p.stores.jobs.open().await.unwrap().len(), 1);
 
@@ -962,7 +956,7 @@ async fn a_shared_anchor_is_read_and_its_questions_answered_but_not_changed() {
         JERRY,
         Method::PUT,
         &shares,
-        Some(json!({"profile_ids": [p.emmanuel, "a-stranger"]})),
+        Some(json!({"profile_ids": [p.brian, "a-stranger"]})),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -971,23 +965,19 @@ async fn a_shared_anchor_is_read_and_its_questions_answered_but_not_changed() {
         JERRY,
         Method::PUT,
         &shares,
-        Some(json!({"profile_ids": [p.emmanuel, p.jerry]})),
+        Some(json!({"profile_ids": [p.brian, p.jerry]})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{shared}");
-    assert_eq!(
-        shared["shares"],
-        json!([p.emmanuel]),
-        "never with its owner"
-    );
+    assert_eq!(shared["shares"], json!([p.brian]), "never with its owner");
     assert_eq!(shared["mine"], true);
 
-    let list = get(&p, EMMANUEL, "/me/anchors").await;
+    let list = get(&p, BRIAN, "/me/anchors").await;
     let his = &list["anchors"][0];
     assert_eq!(his["id"], trip.as_str());
     assert_eq!(his["mine"], false);
     assert_eq!(his["shared_by"], "Jerry");
-    assert_eq!(his["shares"], json!([p.emmanuel]));
+    assert_eq!(his["shares"], json!([p.brian]));
     assert_eq!(his["open_questions"], 2);
     assert_eq!(his["deliverables"][0]["id"], plan.id.as_str());
     assert_eq!(
@@ -995,28 +985,21 @@ async fn a_shared_anchor_is_read_and_its_questions_answered_but_not_changed() {
         "the mark is its owner's"
     );
     assert!(!list.to_string().contains(&p.jerry), "{list}");
-    let whole = get(&p, EMMANUEL, &format!("/me/anchors/{trip}")).await;
+    let whole = get(&p, BRIAN, &format!("/me/anchors/{trip}")).await;
     assert_eq!(
         ids(&whole["questions"]),
         [budget.id.as_str(), who.id.as_str()]
     );
 
     let deliverable = format!("/me/deliverables/{}", plan.id);
-    let read = get(&p, EMMANUEL, &deliverable).await;
+    let read = get(&p, BRIAN, &deliverable).await;
     assert_eq!(read["body"], plan.body.as_str());
     assert_eq!(read["mine"], false);
     assert_eq!(read["unseen"], false);
-    let file = send(
-        &p,
-        EMMANUEL,
-        Method::GET,
-        &format!("{deliverable}/file"),
-        None,
-    )
-    .await;
+    let file = send(&p, BRIAN, Method::GET, &format!("{deliverable}/file"), None).await;
     assert_eq!(file.status(), StatusCode::OK);
     assert_eq!(
-        post(&p, EMMANUEL, &format!("{deliverable}/seen"), None).await,
+        post(&p, BRIAN, &format!("{deliverable}/seen"), None).await,
         StatusCode::NO_CONTENT
     );
     assert!(
@@ -1047,16 +1030,16 @@ async fn a_shared_anchor_is_read_and_its_questions_answered_but_not_changed() {
         ),
         (Method::POST, format!("/me/questions/{}/skip", who.id), None),
     ] {
-        let (status, body) = call(&p, EMMANUEL, method, &uri, body).await;
+        let (status, body) = call(&p, BRIAN, method, &uri, body).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {body}");
         assert!(body["error"].as_str().unwrap().contains("shared with you"));
     }
     assert_eq!(get(&p, JERRY, &anchor).await["state"], "active");
     assert_eq!(stored(&p, &plan).await.state, DeliverableState::Ready);
-    assert!(rules(&p, EMMANUEL).await.is_empty());
+    assert!(rules(&p, BRIAN).await.is_empty());
     assert!(p.stores.jobs.open().await.unwrap().is_empty());
 
-    let batches = get(&p, EMMANUEL, "/me/questions").await;
+    let batches = get(&p, BRIAN, "/me/questions").await;
     assert_eq!(
         batches,
         json!({"batches": [{
@@ -1072,7 +1055,7 @@ async fn a_shared_anchor_is_read_and_its_questions_answered_but_not_changed() {
         "the shared anchor's questions, and none of Jerry's own"
     );
     let answer = format!("/me/questions/{}/answer", budget.id);
-    let status = post(&p, EMMANUEL, &answer, Some(json!({"choices": ["more"]}))).await;
+    let status = post(&p, BRIAN, &answer, Some(json!({"choices": ["more"]}))).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let answered = question(&p, &budget.id).await;
     assert_eq!(answered.state, QuestionState::Answered);
@@ -1086,10 +1069,7 @@ async fn a_shared_anchor_is_read_and_its_questions_answered_but_not_changed() {
         .expect("the answer asks for a refresh");
     assert_eq!(queued.profile_id.as_deref(), Some(p.jerry.as_str()));
     assert_eq!(queued.class, JobClass::Asked);
-    assert_eq!(
-        get(&p, EMMANUEL, "/me/engine/jobs").await,
-        json!({"jobs": []})
-    );
+    assert_eq!(get(&p, BRIAN, "/me/engine/jobs").await, json!({"jobs": []}));
 
     let (status, _) = call(
         &p,
@@ -1101,14 +1081,14 @@ async fn a_shared_anchor_is_read_and_its_questions_answered_but_not_changed() {
     .await;
     assert_eq!(status, StatusCode::OK);
     for uri in [anchor, deliverable] {
-        let (status, _) = call(&p, EMMANUEL, Method::GET, &uri, None).await;
+        let (status, _) = call(&p, BRIAN, Method::GET, &uri, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
     }
     let answer = format!("/me/questions/{}/answer", who.id);
-    let status = post(&p, EMMANUEL, &answer, Some(json!({"choices": ["Just me"]}))).await;
+    let status = post(&p, BRIAN, &answer, Some(json!({"choices": ["Just me"]}))).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "no longer shared");
     assert_eq!(
-        get(&p, EMMANUEL, "/me/questions").await,
+        get(&p, BRIAN, "/me/questions").await,
         json!({"batches": []})
     );
 }
@@ -1832,7 +1812,7 @@ async fn the_engine_log_lists_a_members_recent_jobs_in_plain_words() {
     let his = EngineJob::new(
         JobKind::FactSheet,
         JobClass::Upkeep,
-        Some(&p.emmanuel),
+        Some(&p.brian),
         "Fact sheet",
         at(13),
     );
@@ -1873,7 +1853,7 @@ async fn the_engine_log_lists_a_members_recent_jobs_in_plain_words() {
         assert!(oldest.get(internal).is_none(), "{internal} in {oldest}");
     }
 
-    let his_log = get(&p, EMMANUEL, "/me/engine/jobs").await;
+    let his_log = get(&p, BRIAN, "/me/engine/jobs").await;
     assert_eq!(his_log["jobs"].as_array().unwrap().len(), 1);
     assert_eq!(his_log["jobs"][0]["subject"], "Fact sheet");
 
@@ -1990,7 +1970,7 @@ async fn enough_passes_on_a_batch_and_ends_its_plans_chain() {
     let who = about_gap(&p, "b1", &trip, "who", "Who is going?").await;
     let (status, _) = call(
         &p,
-        EMMANUEL,
+        BRIAN,
         Method::POST,
         "/me/questions/batches/b1/enough",
         None,
@@ -2065,7 +2045,7 @@ async fn a_chats_batch_is_listed_for_that_chat_and_a_waiting_turn_takes_its_answ
         json!([])
     );
     assert_eq!(
-        get(&p, EMMANUEL, "/me/questions?session_id=chat-1").await["batches"],
+        get(&p, BRIAN, "/me/questions?session_id=chat-1").await["batches"],
         json!([])
     );
 

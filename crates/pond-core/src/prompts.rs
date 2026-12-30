@@ -130,7 +130,7 @@ pub fn estimate_response_budget(message: &str, base_max_tokens: u32) -> u32 {
 /// The assistant answers with the household's private context in its prompt, which the reviewer
 /// never sees. So the prompt says plainly that a household fact is not to be judged made up, and
 /// that a refusal is worse than a specific answer: a reviewer told to "flag anything that sounds
-/// made up" once scored "Your girlfriend is Arlene" (from memory) as fabricated, and the revision
+/// made up" once scored "Your sister is Halima" (from memory) as fabricated, and the revision
 /// replaced it with "As an AI I have no access to your personal life".
 pub const REVIEW_SYSTEM_PROMPT: &str = "\
 You review an answer a household's own assistant gave to someone in that household. Judge \

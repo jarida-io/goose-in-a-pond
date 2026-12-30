@@ -168,7 +168,7 @@ mod tests {
             "the cache lives with the adapter"
         );
 
-        held.update(&settings(true, -1.193, 36.744, "Ndenderu"))
+        held.update(&settings(true, -0.717, 36.431, "Naivasha"))
             .await
             .unwrap();
         let moved = weather.adapter().await.unwrap();
@@ -177,7 +177,7 @@ mod tests {
             *built.lock().unwrap(),
             vec![
                 "Nairobi -1.286 36.817".to_string(),
-                "Ndenderu -1.193 36.744".to_string()
+                "Naivasha -0.717 36.431".to_string()
             ]
         );
     }
