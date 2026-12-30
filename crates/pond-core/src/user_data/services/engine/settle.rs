@@ -19,6 +19,8 @@ const MAX_SOURCES: usize = 40;
 const NOTICE_CHARS: usize = 240;
 const OUTCOME_ABOUT_CHARS: usize = 60;
 const OUTCOME_OBJECTIONS: usize = 3;
+/// Most words a writer may put round a JSON envelope and still only have announced it.
+const ENVELOPE_WRAPPING_CHARS: usize = 400;
 
 enum Piece<'a> {
     Text(&'a str),
@@ -196,6 +198,48 @@ pub fn draft_from_result(body: &str, sources: Vec<SourceLink>) -> DeliverableDra
     }
 }
 
+/// The document a writer meant when it saved it as the `body` of a JSON object, with a sentence
+/// round it such as "The following digest has been compiled" and a code fence. Anything else
+/// comes back as it is: a Markdown document that only quotes some JSON keeps its own text,
+/// because there is too much of it round the object to be an announcement.
+pub fn document_of(text: &str) -> String {
+    match envelope_body(text) {
+        Some(body) => {
+            tracing::debug!(
+                wrapped_chars = chars(text),
+                body_chars = chars(&body),
+                "a draft came wrapped in a JSON envelope; reading its body"
+            );
+            body
+        }
+        None => text.to_string(),
+    }
+}
+
+fn envelope_body(text: &str) -> Option<String> {
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    if end <= start {
+        return None;
+    }
+    let serde_json::Value::Object(map) = serde_json::from_str(&text[start..=end]).ok()? else {
+        return None;
+    };
+    let body = map.get("body")?.as_str()?.trim();
+    if body.is_empty() {
+        return None;
+    }
+    let wrapping = |side: &str| -> usize {
+        side.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("```"))
+            .map(chars)
+            .sum()
+    };
+    let round = wrapping(&text[..start]) + wrapping(&text[end + 1..]);
+    (round <= ENVELOPE_WRAPPING_CHARS).then(|| body.to_string())
+}
+
 fn is_heading(line: &str) -> bool {
     line.trim_start().starts_with('#')
 }
@@ -365,6 +409,52 @@ mod tests {
 
     fn now() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 11, 16, 9, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn a_draft_announced_and_wrapped_in_json_reads_as_its_body() {
+        // As the Pond's composer saved it on 2026-12-14: a heading, a sentence, a fenced object.
+        let wrapped = "# What is new in Watch Arsenal vs Bournemouth on Dec 13\n\n\
+                       The following digest has been compiled and saved as the final result \
+                       for the project.\n\n```json\n{\n  \"title\": \"What is new\",\n  \
+                       \"body\": \"### What is new since the last version\\n\\nArsenal won 4-1.\"\n}\n```\n";
+        assert_eq!(
+            document_of(wrapped),
+            "### What is new since the last version\n\nArsenal won 4-1."
+        );
+    }
+
+    #[test]
+    fn a_bare_json_envelope_reads_as_its_body() {
+        assert_eq!(
+            document_of("{\"title\": \"Digest\", \"body\": \"## Kickoff\\n\\n2pm.\"}"),
+            "## Kickoff\n\n2pm."
+        );
+    }
+
+    #[test]
+    fn a_markdown_draft_stays_as_it_is() {
+        let draft = "# AI Summit\n\nThe keynote is at 9am.\n\n## Getting there\n\nTake the bus.";
+        assert_eq!(document_of(draft), draft);
+    }
+
+    #[test]
+    fn a_document_that_only_quotes_json_keeps_its_own_words() {
+        let words = "The Pond answers every notice with a small object. ".repeat(10);
+        let draft =
+            format!("# Notices\n\n{words}\n\n```json\n{{\"title\": \"x\", \"body\": \"y\"}}\n```");
+        assert_eq!(document_of(&draft), draft);
+    }
+
+    #[test]
+    fn an_envelope_with_no_body_stays_as_it_is() {
+        for draft in [
+            r#"{"title": "Digest"}"#,
+            r#"{"title": "Digest", "body": "  "}"#,
+            r#"{"body": 3}"#,
+        ] {
+            assert_eq!(document_of(draft), draft);
+        }
     }
 
     fn link(title: &str, url: &str) -> SourceLink {

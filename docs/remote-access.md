@@ -14,12 +14,13 @@ paired it uses HTTPS on the LAN at home and the same HTTPS inside an embedded
 WireGuard tunnel away from home. TLS terminates on the Pond; no cloud service holds
 its private key.
 
-Both ends embed a userspace Tailscale node (tsnet, `tailscale.com` v1.104.2 pinned in
-`native/pondnet/go.mod`, built with Go 1.27.4). v1.104.2 and Go 1.27.4 are the floor:
+Both ends embed a userspace Tailscale node (tsnet, `tailscale.com` v1.106.4 pinned in
+`native/pondnet/go.mod`, built with Go 1.27.5). v1.104.2 and Go 1.27.5 are the floor:
 earlier builds trust the leaked eMudhra intermediates (TS-2026-013, CVE-2026-111943,
 GO-2026-6809) when the node fetches the coordinator's key over HTTPS, and Go before 1.27.4 has
 an HTTP/1 server crash in `net/http` (GO-2026-6859) on paths the helper and the enrollment
-service reach. The Pond runs it as the supervised helper `pondnet`; the
+service reach, and Go before 1.27.5 has five more in `net/http`, its HTTP/2 client, `mime/multipart`
+and `encoding/json` (GO-2026-7038, -7039, -7049, -7051, -7052). The Pond runs it as the supervised helper `pondnet`; the
 phone links it through gomobile bindings. No Tailscale app, OS VPN profile or Tailscale
 account is involved. A profile left local-only (**Keep local only**) starts no node and
 contacts no coordinator.
@@ -264,7 +265,8 @@ take a valid bearer, a 4 KiB body and 20 requests a minute:
 
 | Route | Purpose |
 |---|---|
-| `GET /api/v1/remote-access/configuration` | `{enabled, controlUrl, state, lapsesAt, enableFrom}`; while off, `enableFrom` names where the household can turn it on (`["dashboard"]`), so the app can explain it once the phone is away |
+| `GET /api/v1/remote-access/configuration` | `{enabled, controlUrl, state, lapsesAt, enableFrom}`; while off, `enableFrom` names where the household can turn it on (`["dashboard"]`, plus `"ownerPhone"` once the household is registered), so the app can explain it once the phone is away |
+| `PUT /api/v1/remote-access/enabled` | the owner's phone turns outside access on or off (LAN peer only); it can't name a coordinator, so turning on reuses the one the Pond has, and needs a household the dashboard has registered |
 | `POST /api/v1/remote-access/enrollment` | enroll this phone's node (LAN peer only) |
 | `POST /api/v1/remote-access/recovery`, `GET/POST/DELETE .../recovery/{id}` | request, poll, execute and cancel a recovery (LAN peer only) |
 

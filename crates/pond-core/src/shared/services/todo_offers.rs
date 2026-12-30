@@ -365,7 +365,7 @@ mod tests {
         let now = utc("2026-11-09T08:00:00Z");
         assert!(reminders.offer("r1", now).await.unwrap());
         assert!(!reminders
-            .settle_offer("emmanuel", "r1", true, now)
+            .settle_offer("brian", "r1", true, now)
             .await
             .unwrap());
         assert!(reminders

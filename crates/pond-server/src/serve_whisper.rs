@@ -13,12 +13,17 @@ use async_trait::async_trait;
 use pond_adapters_whisper::{wake_model, WhisperRsInput};
 use pond_audio::MicHandle;
 use pond_core::models::ports::voice_input::ModelHears;
+use pond_core::user_data::ports::vision::SpeechTranscriber;
 
 use crate::speech_model::SpeechEngine;
 use crate::voice_models::WhisperModel;
 
 /// How long a model nobody holds stays loaded after its last use.
 const IDLE: Duration = Duration::from_secs(5);
+/// With at least this much memory available, releasing a model buys nothing and the next
+/// transcription pays a multi-second reload; the model then stays for [`IDLE_ROOMY`] instead.
+const ROOMY_AVAILABLE_MB: u64 = 3072;
+const IDLE_ROOMY: Duration = Duration::from_secs(600);
 const REAP_EVERY: Duration = Duration::from_secs(2);
 /// The full model (about 330 MB on the Jetson) loads only with this much available; below it, a
 /// transcription uses the wake-only copy instead. Loading it beside a room conversation, the
@@ -156,12 +161,22 @@ impl ServeWhisper {
     /// tiny.en while the chat model hears; otherwise the full model when it is loaded or there
     /// is room for it, else the wake-only copy.
     pub fn transcribe_wav(&self, wav: &[u8]) -> Result<String> {
+        self.transcribe_with(|whisper| whisper.transcribe_wav_bytes(wav))
+    }
+
+    /// 16 kHz mono samples through the same model choice as [`Self::transcribe_wav`], with
+    /// `prompt` read by Whisper as the text before the audio, so it leans to those words.
+    pub fn transcribe_pcm_prompted(&self, samples: &[f32], prompt: &str) -> Result<String> {
+        self.transcribe_with(|whisper| whisper.transcribe_pcm_prompted(samples, Some(prompt)))
+    }
+
+    fn transcribe_with(&self, run: impl Fn(&WhisperRsInput) -> Result<String>) -> Result<String> {
         if self.model_hears() {
             let whisper = match self.tiny_on_disk() {
                 Some(tiny) => self.hold(&self.full, tiny, "tiny", WhisperRsInput::new)?,
                 None => self.wake()?,
             };
-            let out = whisper.transcribe_wav_bytes(wav);
+            let out = run(&whisper);
             self.release_unheld("model_hears");
             return out;
         }
@@ -170,7 +185,7 @@ impl ServeWhisper {
             .is_some_and(|h| h.path == self.full_path());
         let available = available_mb();
         if loaded || available.is_none_or(|mb| mb >= FULL_NEEDS_AVAILABLE_MB) {
-            return self.full()?.transcribe_wav_bytes(wav);
+            return run(&*self.full()?);
         }
         tracing::info!(
             target: "giap::trace",
@@ -179,7 +194,7 @@ impl ServeWhisper {
             needs_mb = FULL_NEEDS_AVAILABLE_MB,
             "transcribing with the wake-only Whisper: too little memory for the full one"
         );
-        self.wake()?.transcribe_wav_bytes(wav)
+        run(&*self.wake()?)
     }
 
     /// The states the loaded models hold, for the room's memory lines.
@@ -220,14 +235,15 @@ impl ServeWhisper {
         Ok(whisper)
     }
 
-    /// Let go of each model nobody holds and nobody has used for [`IDLE`].
+    /// Let go of each model nobody holds and nobody has used for [`idle_limit`].
     fn release_idle(&self) {
+        let limit = idle_limit(available_mb());
         let mut released = false;
         for slot in [&self.full, &self.wake] {
             let mut held = lock(slot);
             let idle = held
                 .as_ref()
-                .filter(|h| Arc::strong_count(&h.whisper) == 1 && h.used.elapsed() >= IDLE)
+                .filter(|h| Arc::strong_count(&h.whisper) == 1 && h.used.elapsed() >= limit)
                 .map(|h| h.which);
             if let Some(which) = idle {
                 *held = None;
@@ -245,8 +261,13 @@ impl ServeWhisper {
         }
     }
 
-    /// Drop any loaded model not currently in a call, and hand its pages back to the OS.
+    /// Drop any loaded model not currently in a call, and hand its pages back to the OS. Not
+    /// while memory is roomy: `/transcribe` notes user activity first, so this would drop the very
+    /// model the request is about to use.
     pub fn release_unheld(&self, reason: &'static str) {
+        if is_roomy(available_mb()) {
+            return;
+        }
         let mut released = false;
         for slot in [&self.full, &self.wake] {
             let mut held = lock(slot);
@@ -306,6 +327,18 @@ impl SpeechEngine for ServeWhisper {
     }
 }
 
+fn is_roomy(available_mb: Option<u64>) -> bool {
+    available_mb.is_some_and(|mb| mb >= ROOMY_AVAILABLE_MB)
+}
+
+fn idle_limit(available_mb: Option<u64>) -> Duration {
+    if is_roomy(available_mb) {
+        IDLE_ROOMY
+    } else {
+        IDLE
+    }
+}
+
 /// `MemAvailable`, where the system reports it.
 fn available_mb() -> Option<u64> {
     let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
@@ -314,4 +347,38 @@ fn available_mb() -> Option<u64> {
         .find_map(|l| l.strip_prefix("MemAvailable:"))
         .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
         .map(|kb| kb / 1024)
+}
+
+/// serve's Whisper as the doorstep ear's [`SpeechTranscriber`]: the same slots the room and
+/// `/transcribe` use, so the doorstep never loads a second model, and the full model only when
+/// there is room for it.
+pub struct DoorstepTranscriber(pub Arc<ServeWhisper>);
+
+#[async_trait]
+impl SpeechTranscriber for DoorstepTranscriber {
+    async fn transcribe(&self, samples: &[f32], prompt: &str) -> Result<String> {
+        let whisper = self.0.clone();
+        let (samples, prompt) = (samples.to_vec(), prompt.to_string());
+        tokio::task::spawn_blocking(move || whisper.transcribe_pcm_prompted(&samples, &prompt))
+            .await?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_roomy_machine_keeps_whisper_loaded_between_utterances() {
+        assert!(is_roomy(Some(ROOMY_AVAILABLE_MB)));
+        assert_eq!(idle_limit(Some(8_000)), IDLE_ROOMY);
+    }
+
+    #[test]
+    fn a_tight_or_unknown_machine_releases_as_before() {
+        assert!(!is_roomy(Some(ROOMY_AVAILABLE_MB - 1)));
+        assert!(!is_roomy(None));
+        assert_eq!(idle_limit(Some(900)), IDLE);
+        assert_eq!(idle_limit(None), IDLE);
+    }
 }

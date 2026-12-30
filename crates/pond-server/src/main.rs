@@ -18,6 +18,7 @@ mod llm_memory_consolidator;
 mod my_goose_mind;
 use pond_server::tls_identity;
 mod model_download;
+mod music_duck;
 mod news_runner;
 mod node_path;
 mod onnx_gpu;
@@ -648,7 +649,7 @@ fn run_kokoro_gpu_helper(model: &std::path::Path) -> ! {
     // runtime will do, and a helper never downloads one.
     if std::env::var_os("ORT_DYLIB_PATH").is_none() {
         if let Some(lib) =
-            onnx_gpu::installed_runtime(&default_data_dir(), ORT_VERSION, on_jetson())
+            onnx_gpu::installed_runtime(&default_data_dir(), ORT_GPU_VERSIONS, on_jetson())
         {
             pond_core::shared::services::process_env::set("ORT_DYLIB_PATH", &lib);
         }
@@ -671,7 +672,7 @@ fn kokoro_gpu_speech(
     kokoro_dir: &std::path::Path,
     settings: SqliteSettingsRepository,
 ) -> Option<pond_adapters_kokoro::GpuSpeech> {
-    onnx_gpu::installed_runtime(data_dir, ORT_VERSION, on_jetson())?;
+    onnx_gpu::installed_runtime(data_dir, ORT_GPU_VERSIONS, on_jetson())?;
     let program = std::env::current_exe().ok()?;
     let model = kokoro_dir.join(pond_adapters_kokoro::model_filename("fp32"));
     let command = pond_adapters_kokoro::HelperCommand {
@@ -806,7 +807,7 @@ async fn async_main(cli: Cli) -> Result<()> {
         Some(Commands::OnnxEngines) => {
             let _log = tracing_setup::init_tracing(false, &data_dir);
             apply_face_recognition_defaults();
-            onnx_gpu::run_engines(&data_dir, ORT_VERSION, on_jetson())
+            onnx_gpu::run_engines(&data_dir, ORT_GPU_VERSIONS, on_jetson())
         }
         Some(Commands::BleHelper) => run_ble_helper(),
         Some(Commands::KokoroGpuHelper { model }) => run_kokoro_gpu_helper(&model),
@@ -1687,6 +1688,10 @@ async fn run_server(
         // Paused for as long as the audio bus is held: every sound, a whole turn included.
         started.follow(pond_audio_out::bus().subscribe_held());
     }
+    // A phone playing music through the pond over Bluetooth is lowered while the pond speaks.
+    music_duck::spawn(pond_audio_out::bus().subscribe_held());
+    // Paired speakers and headsets stay connected, several at once, across drops and restarts.
+    pond_api::bluetooth_keeper::spawn();
 
     let tts: Option<Arc<dyn pond_core::models::ports::voice_output::VoiceOutput>> =
         match &kokoro_engine {
@@ -3139,6 +3144,8 @@ async fn run_server(
     // Created before the Matter runtime, which publishes sensor updates onto it.
     let event_bus: Arc<dyn pond_core::shared::ports::event_bus::EventBus> =
         Arc::new(InProcessEventBus::new());
+    // Members who linked their phone: arrived and departed, from whether it answers over Bluetooth.
+    pond_api::phone_presence::spawn(db.system.clone(), event_bus.clone());
 
     // Vision presence tracker: holds background inference chores while a person is in view.
     {
@@ -4521,6 +4528,16 @@ async fn run_server(
             None
         };
 
+        // One model for parcel checks and their warm-up. The warm-up loads the picture encoder
+        // while the board still has room, only when cameras may be watched at all.
+        let picture_model: Arc<dyn pond_server::engine_runner::EngineModel> = Arc::new(
+            pond_server::engine_runner::ProviderModel::new(llm_provider.clone()),
+        );
+        if settings.vision_enabled && settings.cameras_enabled {
+            tokio::spawn(pond_server::parcel_judge::warm_picture_model(
+                picture_model.clone(),
+            ));
+        }
         let supervisor = pond_adapters_vision::VisionSupervisor::new(
             settings_repo.clone(),
             camera_storage.clone(),
@@ -4528,12 +4545,47 @@ async fn run_server(
             pond_adapters_vision::LiveCameraRegistry::global().clone(),
         )
         .with_classifier(classifier)
+        .with_parcel_judge(Arc::new(pond_server::parcel_judge::ModelParcelJudge::new(
+            picture_model.clone(),
+        )))
         .with_face_recognizer(face_recognition.clone())
         .with_profile_repo(profile_repo.clone())
         .with_snapshots(pond_adapters_vision::SnapshotConfig::new(
             data_dir.join("snapshots"),
         ));
         tokio::spawn(supervisor.run());
+
+        // The doorstep ear: off until `vision_listen_for_deliveries` is turned on, and only with
+        // serve's Whisper to write speech down. Silero is not fetched for it: the voice setup
+        // fetches it, and without it the ear waits and says so.
+        if let Some(whisper) = serve_whisper.clone() {
+            let silero = model_download::silero_model_path(&data_dir);
+            let detector: pond_adapters_vision::DetectorFactory = Arc::new(move || {
+                match pond_adapters_silero::SileroDetector::new(&silero) {
+                    Ok(d) => Some(Box::new(d) as Box<dyn pond_voice::dsp::SpeechDetector + Send>),
+                    Err(e) => {
+                        tracing::warn!(error = %format!("{e:#}"), "the doorstep ear has no speech detector");
+                        None
+                    }
+                }
+            });
+            let ear = pond_adapters_vision::DoorstepEar::new(
+                settings_repo.clone(),
+                pond_adapters_vision::EarParts {
+                    storage: camera_storage.clone(),
+                    bus: event_bus.clone(),
+                    registry: pond_adapters_vision::LiveCameraRegistry::global().clone(),
+                    transcriber: Arc::new(serve_whisper::DoorstepTranscriber(whisper)),
+                    judge: Arc::new(pond_server::delivery_judge::ModelDeliveryJudge::new(
+                        Arc::new(pond_server::engine_runner::ProviderModel::new(
+                            llm_provider.clone(),
+                        )),
+                    )),
+                },
+                detector,
+            );
+            tokio::spawn(ear.run());
+        }
     }
 
     // The printed card's code and its claim latch live beside the TLS identity, not in the
@@ -4673,6 +4725,9 @@ async fn run_server(
     // The voice when one is installed, else the bundled clips; built before `tts` moves below.
     let announcer: Arc<dyn pond_core::network::ports::code_announcer::CodeAnnouncer> =
         Arc::new(spoken_code::SpeakerCodeAnnouncer::new(tts.clone()));
+    let light_ring = pond_server::light_ring::from_env();
+    let announcer =
+        pond_server::light_ring::RingCodeAnnouncer::wrap(announcer, light_ring.as_ref());
     let spoken_codes = Arc::new(pond_api::spoken_code::SpokenCodes::new(Some(announcer)));
 
     // My Pond: the admin card unlocks it per device; the host adapter does the work.
@@ -4704,7 +4759,10 @@ async fn run_server(
     // one over HTTPS never run at once. Built here, ahead of its other two uses below, so a
     // factory reset's Wi-Fi forget goes through the same shared instance rather than a second
     // one with its own exclusion lock.
-    let wifi_station = pond_connect::wifi::platform();
+    let wifi_station = pond_server::light_ring::RingWifiStation::wrap(
+        pond_connect::wifi::platform(),
+        light_ring.as_ref(),
+    );
     let data_wipe: Option<
         Arc<dyn pond_core::network::ports::personal_data_wipe::PersonalDataWipe>,
     > = Some(Arc::new(
@@ -4877,9 +4935,13 @@ async fn run_server(
         notification_history: Some(notification_history.clone()),
         notification_sender: Some(notification_sender.clone()),
         member_notifier: Some(member_notifier.clone()),
-        factory_reset_progress: Some(Arc::new(
-            pond_infra::factory_reset_progress::InMemoryFactoryResetProgress::new(),
-        )),
+        factory_reset_progress: Some(Arc::new({
+            let progress = pond_infra::factory_reset_progress::InMemoryFactoryResetProgress::new();
+            match light_ring.clone() {
+                Some(ring) => progress.on_running(move |running| ring.resetting(running)),
+                None => progress,
+            }
+        })),
         telemetry,
         context_monitor: Arc::new(
             pond_core::models::services::context_monitor::ContextMonitor::new(),
@@ -5215,6 +5277,7 @@ async fn run_server(
             setup_claims.clone(),
             pond_connect::ble::platform(),
             wifi_station,
+            pond_server::light_ring::setup_watcher(light_ring.as_ref()),
         )),
         None => {
             tracing::warn!(
@@ -7129,8 +7192,21 @@ async fn run_quiet_compaction(
                     }
                 }
             };
+            // The summary call runs as the pond's own background work. With no hold of its own it
+            // claimed the bus as a person's turn, the lane read that claim as someone coming back
+            // and cancelled this pass a few milliseconds in, and the next tick 15 s later did the
+            // same: on the Orin on 2026-12-17 a LiteRT conversation at 89% of its window was
+            // started and cancelled every 15 s for minutes, each cancelled call holding the GPU
+            // until a WebGPU WaitForCompletion timeout. A turn waits for the pass before it claims
+            // the model, and one that claims it anyway (a wake) still cuts a chore.
+            let compact = pond_core::models::domain::inference_bus::running_under(
+                pond_core::models::domain::inference_bus::InferenceHold::Lane(
+                    pond_core::models::domain::inference_bus::InferenceClaim::Chore,
+                ),
+                state.agent.compact_session(&session_id),
+            );
             let stopped = tokio::select! {
-                outcome = state.agent.compact_session(&session_id) => {
+                outcome = compact => {
                     // Whatever it found, so a pass that fails or finds nothing is not retried
                     // every quiet tick.
                     state.context_monitor.start_compaction_cooldown(&session_id);
@@ -9038,6 +9114,11 @@ async fn run_status() -> Result<()> {
 // need a system ORT or `ORT_DYLIB_PATH`; 1.24.0 lacks linux-aarch64 (Jetson). Re-check to bump.
 const ORT_VERSION: &str = "1.24.2";
 
+/// The Jetson's GPU ONNX Runtimes the pond loads, most preferred first: a source build of the pin
+/// (`ORTGPU_VERSION` in `scripts/lib/onnxruntime-setup.sh`), then NVIDIA's JetPack 6 package
+/// (`ORTGPU_PKG_VERSION`). Both offer C API 24, which is all `ort` needs from a 1.24.x runtime.
+const ORT_GPU_VERSIONS: &[&str] = &[ORT_VERSION, "1.24.0"];
+
 /// Approximate size of the platform library in MB (for the progress message).
 const ORT_APPROX_SIZE_MB: u64 = 30;
 
@@ -9048,8 +9129,10 @@ fn ensure_onnx_runtime() {
         return;
     }
 
-    // ── 1b. The Jetson's GPU runtime, once giap.sh has built and installed it ─
-    if let Some(lib) = onnx_gpu::installed_runtime(&default_data_dir(), ORT_VERSION, on_jetson()) {
+    // ── 1b. The Jetson's GPU runtime, once giap.sh has installed it ──────────
+    if let Some(lib) =
+        onnx_gpu::installed_runtime(&default_data_dir(), ORT_GPU_VERSIONS, on_jetson())
+    {
         pond_core::shared::services::process_env::set("ORT_DYLIB_PATH", &lib);
         return;
     }

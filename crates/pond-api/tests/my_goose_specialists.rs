@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 #[path = "support/two_members.rs"]
 mod two_members;
-use two_members::{base64_of, call, get, png, pond, Pond, EMMANUEL, JERRY};
+use two_members::{base64_of, call, get, png, pond, Pond, BRIAN, JERRY};
 
 async fn switch(pond: &Pond, token: &str, agent: &str, on: bool) -> (StatusCode, Value) {
     let uri = format!("/me/agents/{agent}");
@@ -132,14 +132,14 @@ async fn a_member_reads_their_agents_and_switches_their_own() {
     assert_eq!(agent(&view, "trip")["state"], "off");
     assert_eq!(agent(&view, "budget")["state"], "on");
 
-    let theirs = get(&pond, EMMANUEL, "/me/agents").await;
+    let theirs = get(&pond, BRIAN, "/me/agents").await;
     assert_eq!(agent(&theirs, "budget")["state"], "off");
     assert_eq!(agent(&theirs, "trip")["state"], "on");
 
-    // An off that changes nothing stores nothing: Emmanuel stays on the shipped default.
-    let (status, _) = switch(&pond, EMMANUEL, "budget", false).await;
+    // An off that changes nothing stores nothing: Brian stays on the shipped default.
+    let (status, _) = switch(&pond, BRIAN, "budget", false).await;
     assert_eq!(status, StatusCode::OK);
-    let stored = pond.stores.agents.switches(&pond.emmanuel).await.unwrap();
+    let stored = pond.stores.agents.switches(&pond.brian).await.unwrap();
     assert!(stored.iter().all(|switch| switch.changed_at.is_none()));
 
     let (status, _) = switch(&pond, JERRY, "chef", true).await;
@@ -427,7 +427,7 @@ async fn an_entry_is_corrected_and_deleted_by_its_member() {
     assert_eq!(cleared["payee"], "Java House", "what was left out stays");
 
     let theirs = Anchor::new(
-        &pond.emmanuel,
+        &pond.brian,
         AnchorKind::Trip,
         "A week in Lamu",
         AnchorOrigin::You,
@@ -486,7 +486,7 @@ async fn an_entry_is_corrected_and_deleted_by_its_member() {
 async fn one_member_never_reads_or_changes_anothers_ledger() {
     let pond = pond(true).await;
     set_budget(&pond, &pond.jerry, AgentSwitch::On).await;
-    set_budget(&pond, &pond.emmanuel, AgentSwitch::On).await;
+    set_budget(&pond, &pond.brian, AgentSwitch::On).await;
     let paid_on = day(2026, 11, 3);
     let mine = paid(
         &pond,
@@ -500,7 +500,7 @@ async fn one_member_never_reads_or_changes_anothers_ledger() {
     .await;
     paid(
         &pond,
-        &pond.emmanuel,
+        &pond.brian,
         paid_on,
         "Shell",
         600_000,
@@ -509,7 +509,7 @@ async fn one_member_never_reads_or_changes_anothers_ledger() {
     )
     .await;
 
-    let theirs = get(&pond, EMMANUEL, "/me/ledger?month=2026-11").await;
+    let theirs = get(&pond, BRIAN, "/me/ledger?month=2026-11").await;
     let payees: Vec<&str> = theirs["entries"]
         .as_array()
         .unwrap()
@@ -522,14 +522,14 @@ async fn one_member_never_reads_or_changes_anothers_ledger() {
     let uri = format!("/me/ledger/{}", mine.id);
     let (status, _) = call(
         &pond,
-        EMMANUEL,
+        BRIAN,
         Method::PATCH,
         &uri,
         Some(json!({"payee": "Mine now"})),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = call(&pond, EMMANUEL, Method::DELETE, &uri, None).await;
+    let (status, _) = call(&pond, BRIAN, Method::DELETE, &uri, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let still = pond
         .stores

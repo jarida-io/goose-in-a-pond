@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 #[path = "support/two_members.rs"]
 mod two_members;
-use two_members::{base64_of, call, get, png, pond, Pond, EMMANUEL, JERRY};
+use two_members::{base64_of, call, get, png, pond, Pond, BRIAN, JERRY};
 
 fn screenshot(seed: u8) -> Value {
     json!({"image": base64_of(&png(seed)), "mime_type": "image/png"})
@@ -222,12 +222,12 @@ async fn a_note_is_what_a_read_screenshot_showed_and_the_member_deletes_one_or_a
     assert!(said.contains(&"A recipe for chicken biryani"), "{said:?}");
     assert_eq!(notes[0]["used_at"], Value::Null);
     assert_eq!(
-        get(&pond, EMMANUEL, "/me/screenshots").await["notes"],
+        get(&pond, BRIAN, "/me/screenshots").await["notes"],
         json!([])
     );
 
     let uri = format!("/me/screenshots/{}", trail.id);
-    let (status, _) = call(&pond, EMMANUEL, Method::DELETE, &uri, None).await;
+    let (status, _) = call(&pond, BRIAN, Method::DELETE, &uri, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "another member's note");
     let (status, _) = call(&pond, JERRY, Method::DELETE, &uri, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);

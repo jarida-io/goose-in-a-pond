@@ -4,6 +4,7 @@
 //! No agent, no pairable or discoverable change: the advertisement's own `Discoverable` writes
 //! the LE flags, and no characteristic asks for encryption, so a phone never sees a pairing prompt.
 
+mod classic;
 mod rfkill;
 mod router;
 
@@ -30,6 +31,7 @@ use tokio::time::Instant;
 use super::peripheral::{Advertisement, BleError, BlePeripheral, PeripheralStatus};
 use super::{RX_CHARACTERISTIC_UUID, SERVICE_UUID, TX_CHARACTERISTIC_UUID};
 use crate::setup_channel::SetupChannel;
+use classic::ClassicListener;
 use router::{Notifier, NotifierStopped, Radio, Refusal, Router};
 
 /// How often the peripheral checks that bluetoothd still holds its registration.
@@ -40,6 +42,10 @@ const HEALTH_INTERVAL: Duration = Duration::from_secs(10);
 const REFUSALS_BEFORE_RESET: u32 = 3;
 /// A controller that a power cycle does not cure is left alone this long before the next one.
 const RESET_COOLDOWN: Duration = Duration::from_secs(30 * 60);
+/// A controller that takes a phone's connection stops advertising. The Jetson's can fail to report
+/// that connection, and BlueZ then goes on calling the advertisement active while nothing is on the air.
+/// Registering it again this often ends the silence.
+const ADVERTISEMENT_REFRESH: Duration = Duration::from_secs(60);
 const RESET_OFF_TIME: Duration = Duration::from_secs(2);
 const BLUEZ_BUS_NAME: &str = "org.bluez";
 const SERVICE_UNKNOWN: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
@@ -89,9 +95,17 @@ struct Live {
     adapter: Adapter,
     owner: String,
     router: Arc<Router<BluezRadio>>,
-    advertising: Option<(Advertisement, AdvertisementHandle)>,
+    advertising: Option<Advertising>,
+    /// `None` when bluetoothd refused it; BLE serves alone then.
+    _classic: Option<ClassicListener>,
     _app: ApplicationHandle,
     _session: bluer::Session,
+}
+
+struct Advertising {
+    advertisement: Advertisement,
+    since: Instant,
+    _handle: AdvertisementHandle,
 }
 
 impl BluezPeripheral {
@@ -175,7 +189,10 @@ impl SharedState {
         if let Some(live) = &control.live {
             let bus = control.bus.clone();
             match still_registered(bus.as_ref(), live).await {
-                Ok(()) => return,
+                Ok(()) => {
+                    self.refresh(&mut control).await;
+                    return;
+                }
                 Err(reason) => {
                     if let Some(live) = control.live.take() {
                         live.router.shutdown();
@@ -202,6 +219,40 @@ impl SharedState {
             Err(reason) => control.reason = Some(reason),
         }
         self.publish(&control);
+    }
+
+    /// Puts the wanted advertisement back on the air, unless a phone is using the channel: one that
+    /// has stood long enough to have stopped unseen, or one that BlueZ refused last time.
+    async fn refresh(&self, control: &mut Control) {
+        let session_open = control
+            .channel
+            .as_ref()
+            .is_some_and(|channel| channel.is_session_open());
+        let Control { live, wanted, .. } = &mut *control;
+        let (Some(live), Some(wanted)) = (live.as_mut(), wanted.as_ref()) else {
+            return;
+        };
+        let since = live.advertising.as_ref().map(|on_air| on_air.since);
+        if session_open || !refresh_due(since, Instant::now()) {
+            return;
+        }
+        let result = if since.is_some() {
+            live.advertising = None;
+            put_on_air(live, wanted).await
+        } else {
+            sync_advertising(live, Some(wanted)).await
+        };
+        match &result {
+            Ok(()) => tracing::debug!(
+                kind = "ble_advertisement_refreshed",
+                "put the setup channel's advertisement back on the air"
+            ),
+            Err(error) => {
+                tracing::warn!(kind = "ble_refresh_failed", %error, "could not refresh the setup channel's advertisement");
+            }
+        }
+        after_advertising(control, &result).await;
+        self.publish(control);
     }
 
     fn publish(&self, control: &Control) {
@@ -313,7 +364,7 @@ async fn bring_up(control: &mut Control) -> Result<(), String> {
         _ => return Err(NO_LE_PERIPHERAL.to_string()),
     }
     let router = Router::new(
-        channel,
+        channel.clone(),
         Arc::new(BluezRadio {
             adapter: adapter.clone(),
         }),
@@ -326,12 +377,20 @@ async fn bring_up(control: &mut Control) -> Result<(), String> {
         adapter = adapter.name(),
         "registered the setup channel's GATT service"
     );
+    let classic = match ClassicListener::start(&session, channel).await {
+        Ok(listener) => Some(listener),
+        Err(error) => {
+            tracing::warn!(kind = "classic_unavailable", %error, "the setup channel is not served over classic Bluetooth");
+            None
+        }
+    };
     control.reason = None;
     control.live = Some(Live {
         adapter,
         owner,
         router,
         advertising: None,
+        _classic: classic,
         _app: app,
         _session: session,
     });
@@ -452,6 +511,11 @@ async fn after_advertising(control: &mut Control, result: &Result<(), BleError>)
     }
 }
 
+/// `since` is when it went on the air, `None` when it is not there.
+fn refresh_due(since: Option<Instant>, now: Instant) -> bool {
+    since.is_none_or(|since| now.duration_since(since) >= ADVERTISEMENT_REFRESH)
+}
+
 fn reset_due(refusals: u32, last_reset: Option<Instant>, now: Instant) -> bool {
     refusals >= REFUSALS_BEFORE_RESET
         && last_reset.is_none_or(|at| now.duration_since(at) >= RESET_COOLDOWN)
@@ -486,22 +550,41 @@ async fn sync_advertising(live: &mut Live, wanted: Option<&Advertisement>) -> Re
     if live
         .advertising
         .as_ref()
-        .is_some_and(|(current, _)| current == wanted)
+        .is_some_and(|current| current.advertisement == *wanted)
     {
         return Ok(());
     }
     live.advertising = None;
-    let handle = live
-        .adapter
-        .advertise(le_advertisement(wanted))
-        .await
-        .map_err(|error| BleError::Failed(format!("BlueZ refused the advertisement: {error}")))?;
+    put_on_air(live, wanted).await?;
     tracing::info!(
         service_uuid = %Uuid::from_u128(wanted.service_uuid()),
         local_name = %wanted.local_name(),
         "advertising the setup channel"
     );
-    live.advertising = Some((*wanted, handle));
+    // The adapter's own name is what a phone shows when it pairs over classic Bluetooth.
+    let name = wanted.local_name();
+    match live.adapter.set_alias(name.clone()).await {
+        Ok(()) => {
+            tracing::info!(kind = "bluetooth_name_set", name = %name, "the adapter takes the pond's name")
+        }
+        Err(error) => {
+            tracing::warn!(kind = "bluetooth_name_failed", name = %name, %error, "the adapter kept its old name")
+        }
+    }
+    Ok(())
+}
+
+async fn put_on_air(live: &mut Live, wanted: &Advertisement) -> Result<(), BleError> {
+    let handle = live
+        .adapter
+        .advertise(le_advertisement(wanted))
+        .await
+        .map_err(|error| BleError::Failed(format!("BlueZ refused the advertisement: {error}")))?;
+    live.advertising = Some(Advertising {
+        advertisement: wanted.clone(),
+        since: Instant::now(),
+        _handle: handle,
+    });
     Ok(())
 }
 
@@ -649,9 +732,7 @@ mod tests {
 
     #[test]
     fn the_advertisement_is_the_uuid_and_the_name_and_nothing_else() {
-        let advertisement = Advertisement {
-            pond_id: Discriminator::new(0xc1cd),
-        };
+        let advertisement = Advertisement::card(Discriminator::new(0xc1cd));
         let le = le_advertisement(&advertisement);
         assert_eq!(le.advertisement_type, AdvertisementType::Peripheral);
         assert_eq!(
@@ -671,9 +752,7 @@ mod tests {
 
     #[test]
     fn the_id_fits_the_advertising_pdu_and_the_name_only_the_scan_response() {
-        let advertisement = Advertisement {
-            pond_id: Discriminator::new(0xffff),
-        };
+        let advertisement = Advertisement::card(Discriminator::new(0xffff));
         assert!(ADV_DATA_LEN <= LEGACY_PDU_LEN);
         let name = advertisement.local_name();
         assert!(
@@ -681,6 +760,17 @@ mod tests {
             "if the name ever fits beside the UUID, the spec can say so"
         );
         assert!(2 + name.len() <= LEGACY_PDU_LEN);
+    }
+
+    #[test]
+    fn a_standing_advertisement_is_refreshed_once_a_minute() {
+        let since = Instant::now();
+        assert!(!refresh_due(Some(since), since + ADVERTISEMENT_REFRESH / 2));
+        assert!(refresh_due(Some(since), since + ADVERTISEMENT_REFRESH));
+        assert!(
+            refresh_due(None, since),
+            "one BlueZ refused is tried again at the next check"
+        );
     }
 
     #[test]
@@ -740,9 +830,7 @@ mod tests {
             matches!(&status, PeripheralStatus::Unavailable { reason } if !reason.is_empty()),
             "{status:?}"
         );
-        let advertisement = Advertisement {
-            pond_id: Discriminator::new(0x7f3a),
-        };
+        let advertisement = Advertisement::card(Discriminator::new(0x7f3a));
         assert!(matches!(
             peripheral.advertise(Some(advertisement)).await,
             Err(BleError::Unavailable(_))
@@ -755,9 +843,7 @@ mod tests {
     async fn an_unstarted_peripheral_is_off_and_refuses_to_advertise() {
         let peripheral = BluezPeripheral::new();
         assert_eq!(peripheral.status(), PeripheralStatus::Off);
-        let advertisement = Advertisement {
-            pond_id: Discriminator::new(0xc1cd),
-        };
+        let advertisement = Advertisement::card(Discriminator::new(0xc1cd));
         assert!(matches!(
             peripheral.advertise(Some(advertisement)).await,
             Err(BleError::Unavailable(_))

@@ -381,14 +381,14 @@ pub fn reviewable(event: &BusEvent) -> Option<BusEventRef> {
             d.changed_at,
         )
         .ok(),
-        BusEvent::Presence(p) => BusEventRef::new(
+        BusEvent::Presence(p) if p.transition.is_movement() => BusEventRef::new(
             "presence",
             Some(p.profile_id.clone()),
             Some(p.transition.as_str().to_string()),
             p.at,
         )
         .ok(),
-        BusEvent::Time(_) | BusEvent::Session(_) => None,
+        BusEvent::Presence(_) | BusEvent::Time(_) | BusEvent::Session(_) => None,
     }
 }
 

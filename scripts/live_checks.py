@@ -173,8 +173,8 @@ def setup_code(*args):
     return out.stdout.strip() if out.returncode == 0 else None
 
 
-def member_token(profile_id, client_id):
-    """The token of a phone paired as `profile_id`, or None. These checks call through the
+def member_token(profile_id, client_id, client_type="gotg"):
+    """The token of a phone paired as `profile_id` (`None`: bound to nobody), or None. These checks call through the
     loopback bypass, which identifies nobody: once the household has two members that caller is
     a guest, so an owner-only action has to come from the owner's own device. A pairing claims
     a fresh pond, so the claim is put back as it was found."""
@@ -187,7 +187,8 @@ def member_token(profile_id, client_id):
     code, body = call(
         "POST",
         "/api/v1/handshake/pairing-code",
-        {"profile_id": profile_id, "test": True, "approved": True},
+        ({"profile_id": profile_id} if profile_id else {"unattributed": True})
+        | {"test": True, "approved": True},
         headers=host,
     )
     if code != 200:
@@ -207,7 +208,7 @@ def member_token(profile_id, client_id):
         return answer
 
     try:
-        result = pond_cpace.pair(via, pairing_code, pin, client_id)
+        result = pond_cpace.pair(via, pairing_code, pin, client_id, client_type=client_type)
     except (AssertionError, RuntimeError) as e:
         check("pair %s" % client_id, False, str(e))
         return None
@@ -226,6 +227,54 @@ def new_profile(name):
         check("create profile %s" % name, False, "HTTP %s: %s" % (code, body))
         return None
     return body["id"]
+
+
+# ── Linking a dashboard to its member ────────────────────────────────────────
+
+def section_dashboard_linking(jerry, liz):
+    """A dashboard nobody owns asks to become Jerry's; only a device of Jerry's (or the main
+    member's) can say yes, and until then the dashboard reads as nobody."""
+    dash = member_token(None, "live-dashboard", client_type="desktop")
+    jerry_phone = member_token(jerry, "live-jerry-link-phone")
+    liz_phone = member_token(liz, "live-liz-link-phone")
+    if not (dash and jerry_phone and liz_phone):
+        return
+    code, body = call("GET", "/api/v1/devices/self/link", token=dash)
+    expect("an unpaired-to-anyone dashboard says it is nobody's", code, 200, body,
+           ("not linked", lambda b: b.get("linked_to") is None),
+           ("offers the members", lambda b: {jerry, liz} <= {m["id"] for m in b.get("members", [])}))
+    code, body = call("POST", "/api/v1/devices/self/link", {"profile_id": "nobody"}, token=dash)
+    expect("a link to someone who is not a member is refused", code, 400, body,
+           ("says why", lambda b: b.get("error") == "not_a_member"))
+    code, body = call("POST", "/api/v1/devices/self/link", {"profile_id": jerry}, token=dash)
+    if not expect("the dashboard asks to become Jerry's", code, 200, body,
+                  ("names the request", lambda b: bool(b.get("request_id")))):
+        return
+    request_id = body["request_id"]
+    code, body = call("GET", "/api/v1/device-links", token=dash)
+    expect("the asking dashboard cannot see, let alone answer, its own request", code, 200, body,
+           ("nothing to answer", lambda b: b.get("requests") == []))
+    code, body = call("POST", "/api/v1/device-links/%s/approve" % request_id, token=liz_phone)
+    expect("another member's phone cannot approve it", code, 403, body,
+           ("says why", lambda b: b.get("error") == "not_yours_to_answer"))
+    code, body = call("GET", "/api/v1/device-links", token=jerry_phone)
+    expect("Jerry's phone sees the request", code, 200, body,
+           ("listed", lambda b: request_id in [r["id"] for r in b.get("requests", [])]))
+    code, body = call("POST", "/api/v1/device-links/%s/approve" % request_id, token=jerry_phone)
+    expect("Jerry's phone approves it", code, 200, body,
+           ("approved", lambda b: b.get("approved") is True))
+    code, body = call("GET", "/api/v1/devices/self/link", token=dash)
+    expect("the dashboard is Jerry's now", code, 200, body,
+           ("linked", lambda b: (b.get("linked_to") or {}).get("id") == jerry),
+           ("offers nobody else", lambda b: b.get("members") == []))
+    code, body = call("POST", "/api/v1/device-links/%s/approve" % request_id, token=jerry_phone)
+    expect("an answered request cannot be answered again", code, 404, body)
+    code, body = call("POST", "/api/v1/devices/self/link", {"profile_id": liz}, token=dash)
+    expect("a linked dashboard cannot ask to become someone else's", code, 409, body,
+           ("says why", lambda b: b.get("error") == "already_linked"))
+    code, body = call("POST", "/api/v1/devices/self/link", {"profile_id": liz}, token=jerry_phone)
+    expect("a phone is not linked this way", code, 409, body,
+           ("says why", lambda b: b.get("error") == "not_a_dashboard"))
 
 
 # ── P2: schema and provenance ────────────────────────────────────────────────
@@ -1763,6 +1812,83 @@ def section_delivery_after_restart():
     expect("after a restart, the pairing lock", code, 200, body, ("is still on", lambda b: b.get("locked") is True))
 
 
+# ── A reply's correction, kept as one of Goose's lessons ──────────────────────
+
+_CORRECTION_SESSION = "live-correction"
+_CORRECTED_REPLY = "live-corrected-reply"
+_CORRECTION = "/api/v1/sessions/%s/messages/%s/correction" % (_CORRECTION_SESSION, _CORRECTED_REPLY)
+
+
+def _correction_shown():
+    code, body = call("GET", "/api/v1/sessions/%s/messages" % _CORRECTION_SESSION)
+    rows = body.get("messages", body) if isinstance(body, dict) else body
+    ours = next((m for m in rows or [] if isinstance(m, dict) and m.get("id") == _CORRECTED_REPLY), None)
+    return code, (ours or {}).get("correction")
+
+
+def _lessons_kept():
+    con = db()
+    try:
+        return [r[0] for r in con.execute("SELECT text FROM agent_notes WHERE kind = 'lesson'")]
+    finally:
+        con.close()
+
+
+def section_reply_corrections():
+    """Migration 0122 on a real file: a correction becomes a lesson the reply shows."""
+    print("\n=== a reply's correction becomes a lesson ===")
+    con = db()
+    try:
+        columns = {r[1] for r in con.execute("PRAGMA table_info(session_messages)")}
+        for column in ("feedback_by", "feedback_at", "correction", "lesson_id"):
+            check("session_messages.%s present" % column, column in columns, str(sorted(columns)))
+        con.execute(
+            "INSERT OR REPLACE INTO sessions (id, title, created_at, updated_at) "
+            "VALUES (?, 'live correction', datetime('now'), datetime('now'))",
+            (_CORRECTION_SESSION,),
+        )
+        for mid, role, content in (
+            ("live-correction-ask", "user", "Turn on the TV"),
+            (_CORRECTED_REPLY, "assistant", "Turning on the living room TV."),
+        ):
+            con.execute(
+                "INSERT OR REPLACE INTO session_messages (id, session_id, role, content, created_at) "
+                "VALUES (?, ?, ?, ?, datetime('now'))",
+                (mid, _CORRECTION_SESSION, role, content),
+            )
+        con.commit()
+    finally:
+        con.close()
+
+    lesson = 'When asked "Turn on the TV": not that TV, the bedroom one'
+    code, body = call("PUT", _CORRECTION, {"text": "not that TV, the bedroom one"})
+    expect(
+        "correcting a reply", code, 200, body,
+        ("keeps a lesson quoting the request",
+         lambda b: (b.get("correction") or {}).get("lesson", {}).get("text") == lesson),
+    )
+    check("the lesson is one of Goose's", _lessons_kept().count(lesson) == 1, str(_lessons_kept()))
+    code, shown = _correction_shown()
+    check("the reply shows its lesson", code == 200 and (shown or {}).get("lesson", {}).get("text") == lesson,
+          "HTTP %s %s" % (code, shown))
+    code, body = call("PUT", "/api/v1/sessions/%s/messages/live-correction-ask/correction" % _CORRECTION_SESSION,
+                      {"text": "wrong"})
+    expect("a member's own words are not corrected", code, 422, body)
+
+
+def section_reply_corrections_after_restart():
+    print("\n=== a reply's correction, after a restart ===")
+    code, shown = _correction_shown()
+    check("after a restart, the reply still shows its lesson",
+          code == 200 and bool((shown or {}).get("lesson")), "HTTP %s %s" % (code, shown))
+    code, body = call("DELETE", _CORRECTION)
+    expect("undoing the correction", code, 204, body)
+    check("undoing takes the lesson away",
+          not any("bedroom one" in text for text in _lessons_kept()), str(_lessons_kept()))
+    code, shown = _correction_shown()
+    check("the reply no longer shows a correction", code == 200 and shown is None, "HTTP %s %s" % (code, shown))
+
+
 # ── The household's notification history ──────────────────────────────────────
 
 def section_notification_history(label="the notice history", after_pairing=False):
@@ -2454,6 +2580,33 @@ def section_vision_after_restart():
     expect("vision is still off after a restart", code, 200, body, ("off", lambda b: b.get("state") == "off"))
 
 
+def section_check_ins():
+    """Health check-ins are served, and only to a member's own phone.
+
+    This caller is the Pond's own computer, which the other `/me` routes answer
+    with a household's only member. These must refuse it instead.
+    """
+    print("\n=== health check-ins ===")
+    code, body = call("GET", "/api/v1/me/hub")
+    expect("the hub names check-ins", code, 200, body, ("served", lambda b: b.get("check_ins") is True))
+    for method, path, sent in (
+        ("GET", "/api/v1/me/check-ins", None),
+        ("PUT", "/api/v1/me/check-ins/plan",
+         {"on": True, "every": "day", "at": "20:00", "questions": ["sleep"]}),
+        ("POST", "/api/v1/me/check-ins", {"answers": {"sleep": 3}}),
+        ("DELETE", "/api/v1/me/check-ins", None),
+    ):
+        code, body = call(method, path, sent)
+        expect(
+            "%s %s is refused off a phone" % (method, path), code, 409, body,
+            ("says why", lambda b: b.get("reason") == "not_linked"),
+        )
+    with db() as pond:
+        for table in ("check_in_plans", "check_ins"):
+            kept = pond.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0]
+            check("a refused call left nothing in %s" % table, kept == 0, "%d rows" % kept)
+
+
 def main():
     """Auth is NOT checked here.
 
@@ -2479,9 +2632,11 @@ def main():
         section_vision_after_restart()
         section_notification_history("the notice history after a restart", after_pairing=True)
         section_delivery_after_restart()
+        section_reply_corrections_after_restart()
     else:
         section_schema()
         jerry, liz = section_identity()
+        section_dashboard_linking(jerry, liz)
         section_deletion(jerry, liz)
         section_legacy_rows(jerry)
         section_secret_store()
@@ -2502,8 +2657,10 @@ def main():
         section_inference_lane()
         section_composed_suggestions()
         section_reminders_surface()
+        section_check_ins()
         section_notification_history()
         section_delivery_and_conversations()
+        section_reply_corrections()
         section_vision()
         # Last: it moves the chat model to a local one for a moment, and puts it back.
         section_picture_support()

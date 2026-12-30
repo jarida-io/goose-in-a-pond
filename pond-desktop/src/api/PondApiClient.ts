@@ -91,6 +91,8 @@ import {
   type ProposalList,
   type SuggestionList,
   type SessionSummary,
+  type DashboardLink,
+  type DashboardLinkRequested,
   type MusicControlAction,
   type NowPlayingApiResponse,
   type Settings,
@@ -131,6 +133,7 @@ import {
   type Specialist,
   type SpecialistId,
   type Intention,
+  type ReplyCorrection,
 } from "./types";
 import { filenameFromDisposition } from "../lib/saveFile";
 import { voiceTitle } from "../voice/voiceCatalogue";
@@ -1702,6 +1705,18 @@ export class PondApiClient {
     });
   }
 
+  // ── Linking this dashboard to its member ─────────────────
+
+  /** Whose this dashboard is, any link it waits on, and whom it may ask while it is nobody's. */
+  dashboardLink(): Promise<DashboardLink> {
+    return this.get<DashboardLink>("/api/v1/devices/self/link");
+  }
+
+  /** Ask to become `profileId`'s; that member approves on a phone of theirs. */
+  requestDashboardLink(profileId: string): Promise<DashboardLinkRequested> {
+    return this.post<DashboardLinkRequested>("/api/v1/devices/self/link", { profile_id: profileId });
+  }
+
   // ── Sessions ──────────────────────────────────────────────
 
   /** `surfaces` narrows to where conversations started; `unknown` matches rows with none. */
@@ -1747,6 +1762,7 @@ export class PondApiClient {
               thinking: m.thinking as SessionMessage["thinking"],
               transient: m.transient === true ? true : undefined,
               liked: m.liked as boolean | null | undefined,
+              correction: m.correction as ReplyCorrection | undefined,
               note: m.note as SessionMessage["note"],
             }) satisfies Record<keyof SessionMessage, unknown>,
         );
@@ -1811,6 +1827,25 @@ export class PondApiClient {
     return this.put(
       `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/feedback`,
       { liked },
+    );
+  }
+
+  /** Correct a reply in one line; Goose keeps it as a lesson, replacing an earlier one. */
+  correctReply(
+    sessionId: string,
+    messageId: string,
+    text: string,
+  ): Promise<{ correction: ReplyCorrection }> {
+    return this.put(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/correction`,
+      { text },
+    );
+  }
+
+  /** Undo a reply's correction, taking away the lesson Goose kept. The vote stays. */
+  undoReplyCorrection(sessionId: string, messageId: string): Promise<void> {
+    return this.del(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/correction`,
     );
   }
 

@@ -235,7 +235,7 @@ t_bazel_flags_and_header() {
   eq "$(litert_bazel_flags macos-arm64)" "-c opt --config=macos_arm64 --define=litert_runtime_link_mode=dynamic" || return 1
   h="$(litert_manifest_header linux-arm64 "$LITERT_COMMIT")"
   case "$h" in
-    "litert-lm C API $LITERT_CAPI_VERSION | LiteRT-LM $LITERT_COMMIT | built "????-??-??T??:??Z" on linux-arm64 | bazel -c opt --config=linux_arm64 --define=litert_runtime_link_mode=dynamic //c:litert-lm") ;;
+    "litert-lm C API $LITERT_CAPI_VERSION | LiteRT-LM $LITERT_COMMIT | built "????-??-??T??:??Z" on linux-arm64 | bazel -c opt --config=linux_arm64 --define=litert_runtime_link_mode=dynamic --define=ynn_enable_arm64_sve=false --define=ynn_enable_arm64_sme=false --define=ynn_enable_arm64_sme2=false --define=ynn_enable_arm64_neonfp8=false --define=ynn_enable_arm64_neonfp8dot4=false //c:litert-lm") ;;
     *) echo "header: $h"; return 1 ;;
   esac
   eq "$(_litert_header_platform "$h")" linux-arm64 && eq "$(_litert_header_commit "$h")" "$LITERT_COMMIT" \
@@ -603,10 +603,10 @@ t_build_linux_runs_the_container() {
   contains "$a" "$LITERT_LINUX_IMAGE bash -c" || return 1
   s="$(cat "$W/container-script.sh")"
   bash -n "$W/container-script.sh" || { echo "the container script does not parse"; return 1; }
-  contains "$s" "build -c opt --config=linux_arm64 --define=litert_runtime_link_mode=dynamic --curses=no --color=no --distdir=/distdir --symlink_prefix=/ //c:litert-lm" || return 1
+  contains "$s" "build -c opt --config=linux_arm64 --define=litert_runtime_link_mode=dynamic --define=ynn_enable_arm64_sve=false --define=ynn_enable_arm64_sme=false --define=ynn_enable_arm64_sme2=false --define=ynn_enable_arm64_neonfp8=false --define=ynn_enable_arm64_neonfp8dot4=false --curses=no --color=no --distdir=/distdir --symlink_prefix=/ //c:litert-lm" || return 1
   contains "$s" "$LITERT_BAZELISK_LINUX_ARM64_SHA256" && contains "$s" "bazelisk/releases/download/$LITERT_BAZELISK_VERSION/bazelisk-linux-arm64" || return 1
   contains "$s" "clang-$LITERT_LINUX_CLANG" && contains "$s" "patchelf" || return 1
-  contains "$s" "litert_package linux-arm64 /src \"\$bin/c/liblitert-lm.so\" /out $LITERT_COMMIT '-c opt --config=linux_arm64 --define=litert_runtime_link_mode=dynamic'" || return 1
+  contains "$s" "litert_package linux-arm64 /src \"\$bin/c/liblitert-lm.so\" /out $LITERT_COMMIT '-c opt --config=linux_arm64 --define=litert_runtime_link_mode=dynamic --define=ynn_enable_arm64_sve=false --define=ynn_enable_arm64_sme=false --define=ynn_enable_arm64_sme2=false --define=ynn_enable_arm64_neonfp8=false --define=ynn_enable_arm64_neonfp8dot4=false'" || return 1
   contains "$s" "litert_verify /out"
 }
 # The container's bazelisk download, run for real from the generated script with a fake curl: a
@@ -649,8 +649,8 @@ t_build_mode_follows_the_host() {
   eq "$(litert_build_mode linux-arm64)" docker && eq "$(litert_build_mode macos-arm64)" native || return 1
   fake_host Linux x86_64; eq "$(litert_build_mode linux-arm64)" docker || return 1
   fake_host Linux aarch64; eq "$(litert_build_mode linux-arm64)" native || return 1
-  eq "$(litert_bazel_flags linux-arm64)" "-c opt --define=litert_runtime_link_mode=dynamic --features=-parse_headers" || return 1
-  eq "$(litert_bazel_flags linux-arm64 docker)" "-c opt --config=linux_arm64 --define=litert_runtime_link_mode=dynamic" || return 1
+  eq "$(litert_bazel_flags linux-arm64)" "-c opt --define=litert_runtime_link_mode=dynamic --features=-parse_headers --define=ynn_enable_arm64_sve=false --define=ynn_enable_arm64_sme=false --define=ynn_enable_arm64_sme2=false --define=ynn_enable_arm64_neonfp8=false --define=ynn_enable_arm64_neonfp8dot4=false" || return 1
+  eq "$(litert_bazel_flags linux-arm64 docker)" "-c opt --config=linux_arm64 --define=litert_runtime_link_mode=dynamic --define=ynn_enable_arm64_sve=false --define=ynn_enable_arm64_sme=false --define=ynn_enable_arm64_sme2=false --define=ynn_enable_arm64_neonfp8=false --define=ynn_enable_arm64_neonfp8dot4=false" || return 1
   h="$(litert_manifest_header linux-arm64 "$LITERT_COMMIT" "-c opt --features=-x")"
   contains "$h" "on linux-arm64 | bazel -c opt --features=-x //c:litert-lm" || return 1
   eq "$(_litert_header_platform "$h")" linux-arm64
@@ -662,9 +662,9 @@ t_build_linux_native_end_to_end() {
   litert_build linux-arm64 || { logged; return 1; }
   dest="$(litert_package_dir linux-arm64)"
   eq "$(litert_recorded_dir linux-arm64)" "$dest" && litert_verify "$dest" || { echo "$LITERT_VERIFY_PROBLEMS"; return 1; }
-  contains "$(tools_log)" "bazelisk build -c opt --define=litert_runtime_link_mode=dynamic --features=-parse_headers --curses=no --color=no //c:litert-lm (in $W/LiteRT-LM)" || return 1
+  contains "$(tools_log)" "bazelisk build -c opt --define=litert_runtime_link_mode=dynamic --features=-parse_headers --define=ynn_enable_arm64_sve=false --define=ynn_enable_arm64_sme=false --define=ynn_enable_arm64_sme2=false --define=ynn_enable_arm64_neonfp8=false --define=ynn_enable_arm64_neonfp8dot4=false --curses=no --color=no //c:litert-lm (in $W/LiteRT-LM)" || return 1
   [ ! -e "$W/docker-args" ] || { echo "ran docker: $(cat "$W/docker-args")"; return 1; }
-  contains "$(sed -n 1p "$dest/MANIFEST.sha256")" "on linux-arm64 | bazel -c opt --define=litert_runtime_link_mode=dynamic --features=-parse_headers //c:litert-lm" || return 1
+  contains "$(sed -n 1p "$dest/MANIFEST.sha256")" "on linux-arm64 | bazel -c opt --define=litert_runtime_link_mode=dynamic --features=-parse_headers --define=ynn_enable_arm64_sve=false --define=ynn_enable_arm64_sme=false --define=ynn_enable_arm64_sme2=false --define=ynn_enable_arm64_neonfp8=false --define=ynn_enable_arm64_neonfp8dot4=false //c:litert-lm" || return 1
   contains "$(logged)" "note: bash scripts/giap.sh litert import <that copy>"
 }
 t_build_linux_native_falls_back_to_bazel() {

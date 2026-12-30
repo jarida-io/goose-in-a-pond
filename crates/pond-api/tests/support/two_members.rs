@@ -1,4 +1,4 @@
-//! A pond with two members, Jerry and Emmanuel, each with a phone of their own, a model that
+//! A pond with two members, Jerry and Brian, each with a phone of their own, a model that
 //! reads pictures or not, and capture pictures kept under the pond's temporary data directory.
 // Each test binary that includes this uses only part of it.
 #![allow(dead_code)]
@@ -27,12 +27,12 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 pub const JERRY: &str = "jerry-token";
-pub const EMMANUEL: &str = "emmanuel-token";
+pub const BRIAN: &str = "brian-token";
 
-/// `jerry-token` is Jerry's phone and `emmanuel-token` Emmanuel's.
+/// `jerry-token` is Jerry's phone and `brian-token` Brian's.
 struct TwoPhones {
     jerry: String,
-    emmanuel: String,
+    brian: String,
 }
 
 #[async_trait]
@@ -44,12 +44,12 @@ impl Handshake for TwoPhones {
         anyhow::bail!("pairing is not used by this fixture")
     }
     async fn validate_token(&self, token: &str) -> Result<bool> {
-        Ok(matches!(token, JERRY | EMMANUEL))
+        Ok(matches!(token, JERRY | BRIAN))
     }
     async fn caller_for_token(&self, token: &str) -> Result<Option<TokenCaller>> {
         let device = match token {
             JERRY => &self.jerry,
-            EMMANUEL => &self.emmanuel,
+            BRIAN => &self.brian,
             _ => return Ok(None),
         };
         Ok(Some(TokenCaller {
@@ -88,9 +88,10 @@ impl LlmProvider for Model {
 pub struct Pond {
     pub router: axum::Router,
     pub jerry: String,
-    pub emmanuel: String,
+    pub brian: String,
     pub stores: EngineStores,
     pub profiles: Arc<dyn ProfileRepository + Send + Sync>,
+    pub pool: sqlx::SqlitePool,
     dir: tempfile::TempDir,
 }
 
@@ -119,7 +120,7 @@ pub async fn pond(vision: bool) -> Pond {
     let pool = state.db.system.clone();
     state.skip_onboarding = true;
     let mut members = Vec::new();
-    for name in ["Jerry", "Emmanuel"] {
+    for name in ["Jerry", "Brian"] {
         let member = state
             .profile_repo
             .create(CreateProfileRequest {
@@ -150,7 +151,7 @@ pub async fn pond(vision: bool) -> Pond {
     }
     state.handshake = Arc::new(TwoPhones {
         jerry: members[0].1.clone(),
-        emmanuel: members[1].1.clone(),
+        brian: members[1].1.clone(),
     });
     *state.llm_provider.write().await = Some(Arc::new(Model { vision }));
     state.engine = state
@@ -162,9 +163,10 @@ pub async fn pond(vision: bool) -> Pond {
     Pond {
         router: build_router(Arc::new(state), PathBuf::from("pond-desktop/dist")),
         jerry: members[0].0.clone(),
-        emmanuel: members[1].0.clone(),
+        brian: members[1].0.clone(),
         stores,
         profiles,
+        pool,
         dir: built.dir,
     }
 }

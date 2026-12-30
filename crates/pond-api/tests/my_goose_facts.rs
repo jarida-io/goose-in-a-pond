@@ -25,12 +25,12 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 const JERRY: &str = "jerry-token";
-const EMMANUEL: &str = "emmanuel-token";
+const BRIAN: &str = "brian-token";
 
-/// `jerry-token` is Jerry's phone and `emmanuel-token` Emmanuel's.
+/// `jerry-token` is Jerry's phone and `brian-token` Brian's.
 struct TwoPhones {
     jerry: String,
-    emmanuel: String,
+    brian: String,
 }
 
 #[async_trait]
@@ -42,12 +42,12 @@ impl Handshake for TwoPhones {
         anyhow::bail!("pairing is not used by this fixture")
     }
     async fn validate_token(&self, token: &str) -> Result<bool> {
-        Ok(matches!(token, JERRY | EMMANUEL))
+        Ok(matches!(token, JERRY | BRIAN))
     }
     async fn caller_for_token(&self, token: &str) -> Result<Option<TokenCaller>> {
         let device = match token {
             JERRY => &self.jerry,
-            EMMANUEL => &self.emmanuel,
+            BRIAN => &self.brian,
             _ => return Ok(None),
         };
         Ok(Some(TokenCaller {
@@ -73,7 +73,7 @@ async fn pond() -> Pond {
     let pool = state.db.system.clone();
     state.skip_onboarding = true;
     let mut members = Vec::new();
-    for name in ["Jerry", "Emmanuel"] {
+    for name in ["Jerry", "Brian"] {
         let member = state
             .profile_repo
             .create(CreateProfileRequest {
@@ -104,7 +104,7 @@ async fn pond() -> Pond {
     }
     state.handshake = Arc::new(TwoPhones {
         jerry: members[0].1.clone(),
-        emmanuel: members[1].1.clone(),
+        brian: members[1].1.clone(),
     });
     let stores = state.engine.clone();
     Pond {
@@ -466,9 +466,9 @@ async fn a_member_never_reads_or_changes_anothers_sheet_or_rules() {
     .await;
     let rule = list["rules"][0]["id"].as_str().unwrap().to_string();
 
-    let (_, his) = call(&p, EMMANUEL, Method::GET, "/me/facts", None).await;
+    let (_, his) = call(&p, BRIAN, Method::GET, "/me/facts", None).await;
     assert!(facts(&his).is_empty());
-    let (_, his) = call(&p, EMMANUEL, Method::GET, "/me/dont", None).await;
+    let (_, his) = call(&p, BRIAN, Method::GET, "/me/dont", None).await;
     assert_eq!(his, json!({"rules": []}));
     for (method, uri, body) in [
         (
@@ -479,10 +479,10 @@ async fn a_member_never_reads_or_changes_anothers_sheet_or_rules() {
         (Method::DELETE, format!("/me/facts/{id}"), None),
         (Method::DELETE, format!("/me/dont/{rule}"), None),
     ] {
-        let (status, body) = call(&p, EMMANUEL, method, &uri, body).await;
+        let (status, body) = call(&p, BRIAN, method, &uri, body).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{uri}: {body}");
     }
-    call(&p, EMMANUEL, Method::POST, "/me/facts/rebuild", None).await;
+    call(&p, BRIAN, Method::POST, "/me/facts/rebuild", None).await;
     assert!(p
         .stores
         .jobs
@@ -534,7 +534,7 @@ async fn the_portrait_is_read_from_the_fact_sheet() {
         retired.is_empty(),
         "the member's own lines are never retired"
     );
-    let (status, _) = call(&p, EMMANUEL, Method::GET, "/me/portrait", None).await;
+    let (status, _) = call(&p, BRIAN, Method::GET, "/me/portrait", None).await;
     assert_eq!(
         status,
         StatusCode::NOT_FOUND,

@@ -683,6 +683,26 @@ fn the_presence_board_keeps_each_members_latest_word() {
     );
 }
 
+#[test]
+fn a_member_found_home_fires_nothing_but_counts_as_home_until_no_longer_watched() {
+    let home = presence("liz", PresenceTransition::Home, t(0));
+    let unknown = presence("liz", PresenceTransition::Unknown, t(10));
+    for event in [&home, &unknown] {
+        for on in ["presence.arrive", "presence.leave"] {
+            let trigger = trigger(&format!("{{ on: {on}, brief: b }}"));
+            assert!(match_event(&trigger, event, None).is_none());
+        }
+    }
+    let mut board = PresenceBoard::default();
+    let (BusEvent::Presence(home), BusEvent::Presence(unknown)) = (home, unknown) else {
+        unreachable!()
+    };
+    board.record(&home);
+    assert_eq!(board.snapshot(), vec![("liz".to_string(), true, t(0))]);
+    board.record(&unknown);
+    assert_eq!(board.snapshot(), vec![]);
+}
+
 // ── After a step ────────────────────────────────────────────────────────────
 
 #[test]

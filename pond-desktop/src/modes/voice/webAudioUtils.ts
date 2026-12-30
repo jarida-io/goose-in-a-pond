@@ -110,7 +110,8 @@ export const DEFAULT_VAD_CONFIG: VadConfig = {
   speechOnsetThreshold: 0.010,
   speechOnsetDurationMs: 60,
   silenceThreshold: 0.005,
-  silenceTimeoutMs: 400,
+  // Long enough for the pause a person takes mid-sentence.
+  silenceTimeoutMs: 900,
   maxDurationMs: 30_000,
 };
 

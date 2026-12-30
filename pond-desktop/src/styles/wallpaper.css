@@ -1,0 +1,61 @@
+/* ════════════════════════════════════════════════════════════
+   WALLPAPER — set in Appearance, applied by hub/state/wallpaperStore.ts
+   The picture and a veil of the page colour sit behind everything, fixed, so
+   the page scrolls over them. From VEIL_READABLE (0.65) up, text on the ground
+   keeps 4.5:1 over any picture (DESIGN.md §6); below it the household has
+   chosen the picture over that guarantee.
+   ════════════════════════════════════════════════════════════ */
+
+html[data-wallpaper] body::before,
+html[data-wallpaper] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+html[data-wallpaper] body::before {
+  z-index: -3;
+  background: var(--wallpaper-image) center / cover no-repeat;
+}
+
+/* Blur reaches past the edge; the overscan hides the soft rim it leaves. */
+html[data-wallpaper][data-wallpaper-soften="on"] body::before {
+  filter: blur(14px);
+  transform: scale(1.06);
+}
+
+html[data-wallpaper] body::after {
+  z-index: -2;
+  background: var(--color-bg);
+  opacity: var(--wallpaper-veil, 0.75);
+}
+
+/* The shells paint the page colour themselves; with a wallpaper the veil does it instead. */
+html[data-wallpaper] .app-shell,
+html[data-wallpaper] .ghub {
+  background: transparent;
+}
+
+/* The page's own secondary grey is lost over a dark picture in light or a pale one in dark. */
+html[data-wallpaper] :is(.app-content, .ghub__main, .shellbar__end) {
+  --color-text-secondary: color-mix(in srgb, var(--color-text) 94%, var(--color-bg));
+  --color-text-tertiary: var(--color-text-secondary);
+  --mut: var(--color-text-secondary);
+  --grey-400: color-mix(in srgb, var(--color-text) 70%, transparent);
+  --grey-500: var(--color-text-secondary);
+  --grey-600: var(--color-text-secondary);
+}
+
+/* Under a thin veil, text on the ground carries its own patch of page colour. On a card the glow
+   matches the surface and does not show; filled controls and the weather card bring their own ground. */
+html[data-wallpaper][data-wallpaper-veil="thin"] :is(.app-content, .ghub__main, .shellbar__end) {
+  text-shadow:
+    0 0 2px var(--color-bg),
+    0 0 4px var(--color-bg),
+    0 0 8px var(--color-bg),
+    0 0 14px var(--color-bg);
+}
+html[data-wallpaper][data-wallpaper-veil="thin"] :is(button:not([role="tab"]), .wx) {
+  text-shadow: none;
+}

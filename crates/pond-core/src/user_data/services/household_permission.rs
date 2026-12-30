@@ -1,5 +1,5 @@
-//! Who may remove a device, change the model, enroll remote access, reset the Pond, or control
-//! a device — pure decisions over a resolved [`Role`], so a caller can render the refusal
+//! Who may remove a device, change the model, enroll remote access, turn outside access on or
+//! off, reset the Pond, or control a device — pure decisions over a resolved [`Role`], so a caller can render the refusal
 //! (a spoken or HTTP one) without its own copy of the policy.
 
 use crate::user_data::domain::profile::Role;
@@ -26,6 +26,8 @@ pub const REASON_OWNER_ONLY_REMOVE: &str = "only the owner may remove a paired d
 pub const REASON_OWNER_ONLY_MODEL: &str = "only the owner may change the model";
 pub const REASON_OWNER_ONLY_REMOTE_ACCESS: &str =
     "only the owner may enroll this Pond in remote access";
+pub const REASON_OWNER_ONLY_OUTSIDE_ACCESS: &str =
+    "only the owner may turn outside access on or off";
 pub const REASON_OWNER_ONLY_RESET: &str = "only the owner may reset this Pond";
 pub const REASON_OWNER_ONLY_ROLES: &str =
     "only the owner may change a household member's role or device access";
@@ -54,6 +56,10 @@ pub fn may_change_model(role: Option<Role>) -> PermissionDecision {
 
 pub fn may_enroll_remote_access(role: Option<Role>) -> PermissionDecision {
     owner_only(role, REASON_OWNER_ONLY_REMOTE_ACCESS)
+}
+
+pub fn may_switch_outside_access(role: Option<Role>) -> PermissionDecision {
+    owner_only(role, REASON_OWNER_ONLY_OUTSIDE_ACCESS)
 }
 
 pub fn may_reset_pond(role: Option<Role>) -> PermissionDecision {
@@ -127,6 +133,22 @@ mod tests {
             None,
         ] {
             denied_with(may_remove_device(role), REASON_OWNER_ONLY_REMOVE);
+        }
+    }
+
+    #[test]
+    fn only_the_owner_may_switch_outside_access() {
+        allowed(may_switch_outside_access(Some(Role::Owner)));
+        for role in [
+            Some(Role::Member),
+            Some(Role::Guest),
+            Some(Role::Developer),
+            None,
+        ] {
+            denied_with(
+                may_switch_outside_access(role),
+                REASON_OWNER_ONLY_OUTSIDE_ACCESS,
+            );
         }
     }
 

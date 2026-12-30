@@ -73,8 +73,8 @@ mod tests {
     #[test]
     fn a_line_names_its_segment_when_it_has_one() {
         assert_eq!(
-            line(Some("identity"), "Jerry lives in Ndenderu."),
-            "- [identity] Jerry lives in Ndenderu."
+            line(Some("identity"), "Jerry lives in Naivasha."),
+            "- [identity] Jerry lives in Naivasha."
         );
         assert_eq!(line(None, "Likes chapati."), "- Likes chapati.");
         assert_eq!(line(Some(""), "Likes chapati."), "- Likes chapati.");
@@ -90,9 +90,9 @@ mod tests {
 
     #[test]
     fn a_line_that_only_starts_another_is_not_shown() {
-        let earlier = envelope(&["- [identity] Jerry lives in Ndenderu."]);
+        let earlier = envelope(&["- [identity] Jerry lives in Naivasha."]);
         assert!(!shown_in("- [identity] Jerry lives", &earlier));
-        assert!(!shown_in("- [identity] Jerry lives in Ndenderu", &earlier));
+        assert!(!shown_in("- [identity] Jerry lives in Naivasha", &earlier));
     }
 
     #[test]

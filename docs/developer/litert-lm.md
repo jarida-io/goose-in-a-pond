@@ -134,6 +134,11 @@ instead, which must already be at the pin; it is never moved.
   board's cache was built under or it recompiles everything. Stop the pond service first. Then copy
   the package to the dev machine and `giap.sh litert import` it there, because `scripts/jetson.sh
   deploy` ships the package the dev machine records.
+- **Both linux-arm64 builds** leave out XNNPACK's SVE, SME, SME2 and FP8 kernels
+  (`LITERT_LINUX_ARM64_FLAGS`, `--define=ynn_enable_arm64_<ext>=false` each). From the pin's XNNPACK
+  on they need intrinsics clang 15 does not have (`arm_neon_sve_bridge.h` first), so the build
+  stopped there (2026-12-17). The Orin's Cortex-A78 has none of those extensions, so nothing it
+  runs is lost; the dotprod, fp16, bf16 and i8mm kernels stay and are chosen at run time.
 - `LITERT_BAZEL_JOBS=N` caps Bazel's jobs, for a Docker VM that runs out of memory.
 
 A build is staged beside its destination, verified, and only then moved into place and recorded, so

@@ -22,12 +22,11 @@ pub(crate) fn server_error(e: impl std::fmt::Display) -> Failure {
     failure(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
 }
 
-/// The member a `/me` call acts for: the calling device's member, else the household's only one.
-/// Anything else is refused rather than guessed, so one member never reads another's lists.
-pub(crate) async fn caller_member(
+/// The device a call came from, and what the Pond knows about whose it is.
+pub(crate) async fn caller_rung(
     state: &AppState,
     principal: Option<&Extension<Principal>>,
-) -> Result<String, Failure> {
+) -> (Option<String>, DeviceRung) {
     let device = match principal {
         Some(Extension(principal)) => ProvenDevice::from_principal(principal),
         None => ProvenDevice::none(),
@@ -42,7 +41,16 @@ pub(crate) async fn caller_member(
             .await,
         ),
     };
-    match rung {
+    (device.id().map(str::to_string), rung)
+}
+
+/// The member a `/me` call acts for: the calling device's member, else the household's only one.
+/// Anything else is refused rather than guessed, so one member never reads another's lists.
+pub(crate) async fn caller_member(
+    state: &AppState,
+    principal: Option<&Extension<Principal>>,
+) -> Result<String, Failure> {
+    match caller_rung(state, principal).await.1 {
         DeviceRung::Member(id) => Ok(id),
         DeviceRung::NoDevice | DeviceRung::Unattributed => crate::member_notes::sole_member(state)
             .await
@@ -79,6 +87,7 @@ async fn hub() -> Json<Value> {
         "engine_log": true,
         "activity": crate::goose_activity::SERVED,
         "catalog": crate::catalog::SERVED,
+        "check_ins": crate::check_ins::SERVED,
         "cards": crate::context_cards::KINDS,
         "idea_cards": true,
     }))
@@ -110,4 +119,5 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .merge(crate::idea_cards::routes())
         .merge(crate::screenshots::routes())
         .merge(crate::catalog::routes())
+        .merge(crate::check_ins::routes())
 }

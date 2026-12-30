@@ -15,7 +15,7 @@ import { foldToolCall, type StepsCarrier } from "../lib/workingNotes";
 import { applySubagentProgress, type SubagentRun } from "../components/subagentRuns";
 import { keptResultOf, type KeptResult } from "./keptResults";
 import { startedTaskId, startedTaskIdOfRow } from "../longtasks/longTaskWords";
-import { ApiError, readWaitReason } from "../api/types";
+import { ApiError, readWaitReason, type ReplyCorrection } from "../api/types";
 import type { WaitReason } from "../api/types";
 import type {
   ChatEvent,
@@ -70,6 +70,8 @@ export interface Message extends StepsCarrier {
   note?: MessageNote;
   /** Agent messages only; mirrors the backend `liked` column, `null`/absent = no vote. */
   liked?: boolean | null;
+  /** Agent messages only: the member's correction and the lesson Goose kept from it. */
+  correction?: ReplyCorrection | null;
 }
 
 /** The status line under a streaming bubble, from a tool's raw name. */
@@ -138,6 +140,7 @@ function sessionMessagesToMessages(raw: readonly SessionMessage[]): {
         thinkingBlocks,
         backendId: m.id,
         liked: m.liked ?? null,
+        correction: m.correction ?? null,
         note: readNote(m.note),
       });
       started = [];
@@ -682,6 +685,7 @@ async function consume(
                   ...m,
                   backendId: lastAgent.id,
                   liked: lastAgent.liked ?? null,
+                  correction: lastAgent.correction ?? null,
                   note: mergeStoredNote(m.note, readNote(lastAgent.note)),
                 };
               if (m.id === forUser && lastUser)

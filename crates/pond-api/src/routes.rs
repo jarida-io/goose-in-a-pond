@@ -260,6 +260,12 @@ pub fn api_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
     // ───────────── Protected routes (require onboarding) ─────────────
     let protected_routes = Router::new()
+        .route(
+            "/presence/phone",
+            get(crate::phone_presence::phone_status)
+                .post(crate::phone_presence::link_phone)
+                .delete(crate::phone_presence::unlink_phone),
+        )
         .route("/transcribe", post(transcribe))
         // Serve's room voice: its state, the switch, its events and its interrupt.
         .route(
@@ -707,6 +713,19 @@ pub fn api_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/pairing/requests/{id}/decline",
             post(crate::pairing_lock::decline),
         )
+        .route(
+            "/devices/self/link",
+            get(crate::device_link::link_status).post(crate::device_link::request_link),
+        )
+        .route("/device-links", get(crate::device_link::requests))
+        .route(
+            "/device-links/{id}/approve",
+            post(crate::device_link::approve),
+        )
+        .route(
+            "/device-links/{id}/decline",
+            post(crate::device_link::decline),
+        )
         .route("/admin/status", get(crate::pond_admin::status))
         .route("/admin/unlock", post(crate::pond_admin::unlock))
         .route("/admin/lock", post(crate::pond_admin::lock))
@@ -793,6 +812,7 @@ pub fn api_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
                 .delete(delete_profile_threshold_handler),
         )
         .merge(crate::me::routes())
+        .merge(crate::reply_corrections::routes())
         .merge(crate::browser::routes())
         .route("/faces/debug/pairwise", get(face_pairwise_debug))
         .route("/faces/debug/eval", get(face_eval_debug))
@@ -2115,9 +2135,14 @@ async fn factory_reset_authority(
     }
 }
 
-/// Wipes the Pond's household data and reopens onboarding — the whole journey is
+/// How long a reset's answer has to leave before the pond forgets its Wi-Fi: forgetting the
+/// network the pond is on drops the link, and the answer with it, for a caller on that Wi-Fi.
+const RESET_ANSWER_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Wipes the Pond's household data and reopens onboarding — the journey is
 /// `pond_core::network::services::factory_reset::FactoryResetService::execute`; this assembles
-/// its ports from `state` and turns a refusal into the matching HTTP status.
+/// its ports from `state`, turns a refusal into the matching HTTP status, and has the saved
+/// Wi-Fi forgotten only once it has answered.
 async fn factory_reset(
     State(state): State<Arc<AppState>>,
     principal: Option<axum::Extension<pond_core::security::ports::policy::Principal>>,
@@ -2186,13 +2211,30 @@ async fn factory_reset(
 
     let typed = request.pond_name;
     let actual = settings.home_name;
+    let (answer, answer_rx) = tokio::sync::oneshot::channel();
+    // Dropped as this handler returns its answer, or with the handler if its caller hangs up.
+    let (_answering, answered) = tokio::sync::oneshot::channel::<()>();
     // Its own task: a caller that hangs up must not stop the erase halfway.
-    let reset = tokio::spawn(async move {
-        let _run = run;
-        FactoryResetService::execute(&ports, &typed, &actual, requested_by.as_deref()).await
+    tokio::spawn(async move {
+        let result =
+            FactoryResetService::execute(&ports, &typed, &actual, requested_by.as_deref()).await;
+        // The slot, and its `pond_resetting` hold on other routes, ends with the answer: the
+        // desktop reloads on it, before the Wi-Fi is forgotten.
+        drop(run);
+        match result {
+            Ok(reopened) => {
+                let _ = answer.send(Ok(reopened.export.clone()));
+                let _ = answered.await;
+                tokio::time::sleep(RESET_ANSWER_GRACE).await;
+                reopened.forget_wifi().await;
+            }
+            Err(error) => {
+                let _ = answer.send(Err(error));
+            }
+        }
     });
-    let result = reset.await.map_err(|error| {
-        tracing::error!(%error, "factory reset: the reset task ended without an answer");
+    let result = answer_rx.await.map_err(|_| {
+        tracing::error!("factory reset: the reset task ended without an answer");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": "factory_reset_failed"})),
@@ -5452,10 +5494,21 @@ struct MessageFeedbackRequest {
 /// Set or clear the like/dislike training-feedback flag on one message.
 async fn set_message_feedback_handler(
     State(state): State<Arc<AppState>>,
+    principal: Option<axum::Extension<pond_core::security::ports::policy::Principal>>,
     Path((session_id, message_id)): Path<(String, String)>,
     body: Result<Json<MessageFeedbackRequest>, JsonRejection>,
 ) -> Result<StatusCode, (StatusCode, Json<Value>)> {
     use pond_core::user_data::ports::session_storage::SessionStorageError;
+    if !caller_may_read_session(&state, principal.as_ref(), &session_id).await {
+        let missing = SessionStorageError::SessionNotFound(session_id);
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": missing.to_string()})),
+        ));
+    }
+    let voter = crate::me::caller_member(&state, principal.as_ref())
+        .await
+        .ok();
     let Json(req) = body.map_err(|e| {
         (
             StatusCode::BAD_REQUEST,
@@ -5465,7 +5518,7 @@ async fn set_message_feedback_handler(
 
     state
         .session_storage
-        .set_message_feedback(&session_id, &message_id, req.liked)
+        .set_message_feedback(&session_id, &message_id, req.liked, voter.as_deref())
         .await
         .map_err(|e| {
             let status = match &e {
@@ -5508,7 +5561,7 @@ async fn refuse_another_members_session(
     ))
 }
 
-async fn caller_may_read_session(
+pub(crate) async fn caller_may_read_session(
     state: &Arc<AppState>,
     principal: Option<&axum::Extension<pond_core::security::ports::policy::Principal>>,
     session_id: &str,
@@ -5613,6 +5666,9 @@ async fn get_session_messages(
                 "created_at": m.created_at.to_rfc3339(),
                 "liked": m.liked,
             });
+            if let Some(correction) = &m.correction {
+                obj["correction"] = json!(correction);
+            }
             if let Some(tc_id) = &m.message.tool_call_id {
                 obj["tool_call_id"] = json!(tc_id);
             }
@@ -19176,6 +19232,25 @@ async fn reachable_long_task(
     }
 }
 
+/// A task whose report `member` may read. An idea-engine job has none: what it saves is the
+/// critic's machine reply, and member task lists leave such tasks out, so it is not found here.
+async fn reachable_report_task(
+    state: &Arc<AppState>,
+    member: &str,
+    id: &str,
+) -> Result<pond_core::shared::domain::long_task::LongTask, Response<axum::body::Body>> {
+    let task = reachable_long_task(state, member, id).await?;
+    if pond_core::user_data::domain::engine_job::is_engine_task(task.id()) {
+        tracing::info!(task = %task.id(), "refused the report of an idea-engine task");
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "there is no such task"})),
+        )
+            .into_response());
+    }
+    Ok(task)
+}
+
 /// `GET /api/v1/long-tasks/queue` -- every open task in the order the pond will work on them. The
 /// caller's own and the household's carry their goal and progress, so a member can choose which to
 /// stop; another member's is only a place in the line. An idea-engine job keeps its place and is
@@ -19378,7 +19453,7 @@ async fn get_long_task_report(
         )
             .into_response();
     };
-    let task = match reachable_long_task(&state, &member, &id).await {
+    let task = match reachable_report_task(&state, &member, &id).await {
         Ok(task) => task,
         Err(response) => return response,
     };
@@ -19453,7 +19528,7 @@ async fn export_long_task(
         )
             .into_response();
     };
-    let task = match reachable_long_task(&state, &member, &id).await {
+    let task = match reachable_report_task(&state, &member, &id).await {
         Ok(task) => task,
         Err(response) => return response,
     };
@@ -24867,12 +24942,12 @@ mod tests {
     fn a_linked_member_with_no_preferred_name_is_named_by_their_display_name() {
         let ctx = particulars_for(
             true,
-            "Emmanuel Charles Oyugi",
+            "Brian Kiprono Mutai",
             &std::collections::HashMap::new(),
         );
         assert_eq!(
             ctx.speaker_name.as_deref(),
-            Some("Emmanuel Charles Oyugi"),
+            Some("Brian Kiprono Mutai"),
             "a member who never set a preferred name reaches the model unnamed again"
         );
     }

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # connect-setup.sh — what a Linux pond needs from its host for the BLE setup channel
 # (docs/architecture/pond-setup-channel.md): the polkit grant that lets the pond's own user scan and
-# join Wi-Fi through NetworkManager with no desktop session, and the doctor lines for its radios.
+# join Wi-Fi through NetworkManager with no desktop session, how often bluetoothd listens for a phone
+# calling over classic Bluetooth, and the doctor lines for its radios.
 #
 # Sourced, never run. Used by scripts/giap.sh (`wifi-grant`, doctor) and scripts/install.sh. The
 # talking functions use the caller's ok/warn/info/note; the tests define them too.
@@ -20,6 +21,12 @@ org.freedesktop.NetworkManager.enable-disable-wifi
 org.freedesktop.NetworkManager.enable-disable-network"
 
 CONNECT_GRANT_NAME="50-giap-network"
+
+# How long and how often the adapter listens for a phone calling over classic Bluetooth, in slots of
+# 0.625 ms: 80 ms in every 640 ms. BlueZ's default, 11 ms in every 1280 ms, let an A57's calls to a
+# Jetson whose Wi-Fi shares the chip go unanswered; with this they were answered in about 3 s.
+CONNECT_PAGE_SCAN_WINDOW=128
+CONNECT_PAGE_SCAN_INTERVAL=1024
 CONNECT_SERVICE_UNIT="goose-in-a-pond.service"
 
 # The polkit version, "0.105" or "124", from pkaction; empty when polkit is not installed.
@@ -203,6 +210,53 @@ connect_grant_remove() {
   return 0
 }
 
+connect_bluez_conf() { printf '%s' "$CONNECT_ROOT/etc/bluetooth/main.conf"; }
+
+# BlueZ's main.conf with the listening times in its [BR] section, everything else as it was.
+connect_page_scan_text() { # $1 = the current file
+  awk -v window="$CONNECT_PAGE_SCAN_WINDOW" -v interval="$CONNECT_PAGE_SCAN_INTERVAL" '
+    function put() { print "PageScanInterval = " interval; print "PageScanWindow = " window; done = 1 }
+    /^\[/ { br = ($0 ~ /^\[BR\][[:space:]]*$/); print; if (br && !done) put(); next }
+    br && /^[[:space:]]*PageScan(Interval|Window)[[:space:]]*=/ { next }
+    { print }
+    END { if (!done) { print ""; print "[BR]"; put() } }' "$1"
+}
+
+# present | absent | none (no BlueZ on this host)
+connect_page_scan_state() {
+  local conf
+  conf="$(connect_bluez_conf)"
+  if [ ! -f "$conf" ]; then echo none
+  elif [ "$(connect_page_scan_text "$conf")" = "$(cat "$conf")" ]; then echo present
+  else echo absent
+  fi
+}
+
+# Has bluetoothd listen often enough for a phone's call. Idempotent; prints the change under --dry-run.
+connect_page_scan_install() {
+  local conf work
+  conf="$(connect_bluez_conf)"
+  case "$(connect_page_scan_state)" in
+    none) info "no BlueZ here, so no classic Bluetooth listening times to set"; return 0 ;;
+    present) ok "Bluetooth already listens often enough for a phone's call"; return 0 ;;
+  esac
+  if [ "${DRY_RUN:-false}" = true ]; then
+    info "would set PageScanInterval = $CONNECT_PAGE_SCAN_INTERVAL and PageScanWindow = $CONNECT_PAGE_SCAN_WINDOW under [BR] in $conf"
+    return 0
+  fi
+  work="$(mktemp "${TMPDIR:-/tmp}/giap-bluez.XXXXXX")" || return 1
+  if ! { connect_page_scan_text "$conf" > "$work" && [ -s "$work" ] \
+      && connect_as_root cp "$work" "$conf" && connect_as_root chmod 0644 "$conf"; }; then
+    rm -f "$work"
+    warn "could not set the Bluetooth listening times in $conf"
+    return 1
+  fi
+  rm -f "$work"
+  ok "Bluetooth will listen 80 ms in every 640 ms for a phone's call: $conf"
+  note "it takes effect at the next restart, or now (this drops connected devices): sudo systemctl restart bluetooth"
+  return 0
+}
+
 # What NetworkManager answers this user for one action: yes, no, auth, or empty when unknown.
 connect_nm_permission() { # $1 = action
   command -v nmcli >/dev/null 2>&1 || return 0
@@ -294,6 +348,15 @@ connect_doctor() { # $1 = the pond's user (may be empty)
     warn "$adapter: BlueZ does not offer LE advertising on it, so the setup channel cannot advertise"
     note "check: busctl --system introspect org.bluez /org/bluez/$adapter"
     CONNECT_DOCTOR_WARN=$((CONNECT_DOCTOR_WARN + 1))
+  fi
+
+  if [ -n "$adapter" ]; then
+    case "$(connect_page_scan_state)" in
+      present) ok "Bluetooth listens often enough for a phone's call" ;;
+      absent) warn "Bluetooth rarely listens for a phone's call, so a rescue over classic Bluetooth can go unanswered"
+              note "fix: bash scripts/giap.sh wifi-grant"
+              CONNECT_DOCTOR_WARN=$((CONNECT_DOCTOR_WARN + 1)) ;;
+    esac
   fi
 
   modify="$(connect_nm_permission org.freedesktop.NetworkManager.settings.modify.system)"

@@ -1612,6 +1612,7 @@ pub fn hook_event_from_bus(
             let transition = match p.transition {
                 PresenceTransition::Arrived => Transition::Arrive,
                 PresenceTransition::Departed => Transition::Leave,
+                PresenceTransition::Home | PresenceTransition::Unknown => return None,
             };
             Some(HookEvent::new(
                 Some(&p.profile_id),

@@ -1,0 +1,234 @@
+/* ════════════════════════════════════════════════════════════
+   WEATHER SCENE — the card's sky in motion
+   Sits at z-index -2, under .wx::before's 0.45 scrim (-1), so the 4.5:1
+   that scrim guarantees for the card's text holds over every frame here.
+   Only transform and opacity animate: the compositor runs them, which is
+   what keeps this affordable on the Orin, whose CPU belongs to the model.
+   ════════════════════════════════════════════════════════════ */
+
+.wxs {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* ── Sun: a warm glow in the corner and slow rays turning behind it ── */
+.wxs__sun {
+  position: absolute;
+  top: -70px;
+  right: -50px;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 238, 176, 0.95) 0%, rgba(255, 204, 102, 0.5) 30%, rgba(255, 190, 80, 0) 68%);
+  animation: wxs-pulse 7s ease-in-out infinite;
+}
+
+.wxs__rays {
+  position: absolute;
+  top: -230px;
+  right: -210px;
+  width: 560px;
+  height: 560px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(rgba(255, 240, 200, 0.2) 0deg 5deg, rgba(255, 240, 200, 0) 5deg 15deg);
+  -webkit-mask-image: radial-gradient(circle, #000 18%, transparent 62%);
+  mask-image: radial-gradient(circle, #000 18%, transparent 62%);
+  animation: wxs-spin 90s linear infinite;
+}
+
+.wxs[data-phase="dawn"] .wxs__sun,
+.wxs[data-phase="dusk"] .wxs__sun {
+  top: auto;
+  bottom: -120px;
+  right: 10%;
+  background: radial-gradient(circle, rgba(255, 214, 150, 0.95) 0%, rgba(255, 150, 90, 0.5) 32%, rgba(255, 120, 80, 0) 70%);
+}
+.wxs[data-phase="dawn"] .wxs__rays,
+.wxs[data-phase="dusk"] .wxs__rays { display: none; }
+
+/* ── Moon: a halo; the stars are .wx--night::after's ── */
+.wxs__moon {
+  position: absolute;
+  top: 14px;
+  right: 28px;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fdfcf5 0%, #e9e6d6 60%, #d4d0bc 100%);
+  box-shadow: 0 0 40px 12px rgba(230, 230, 255, 0.28);
+  animation: wxs-pulse 9s ease-in-out infinite;
+}
+
+/* ── Clouds: soft puffs drifting across, each on its own speed ── */
+.wxs__cloud {
+  --c: rgba(255, 255, 255, 0.5);
+  position: absolute;
+  left: -45%;
+  width: 38%;
+  aspect-ratio: 2.4;
+  border-radius: 999px;
+  background: var(--c);
+  filter: blur(6px);
+  animation: wxs-drift var(--drift, 60s) linear infinite;
+  animation-delay: var(--drift-delay, 0s);
+}
+.wxs__cloud::before,
+.wxs__cloud::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  background: inherit;
+}
+.wxs__cloud::before { width: 52%; aspect-ratio: 1; left: 14%; bottom: 35%; }
+.wxs__cloud::after  { width: 38%; aspect-ratio: 1; left: 48%; bottom: 25%; }
+
+.wxs__cloud--1 { top: 4%;  --drift: 70s; --drift-delay: -12s; }
+.wxs__cloud--2 { top: 22%; width: 30%; --drift: 52s; --drift-delay: -38s; opacity: 0.8; }
+.wxs__cloud--3 { top: 50%; width: 44%; --drift: 85s; --drift-delay: -60s; opacity: 0.6; }
+.wxs__cloud--4 { top: 70%; width: 34%; --drift: 64s; --drift-delay: -22s; opacity: 0.5; }
+
+/* A partly cloudy sky has fewer, thinner clouds, so the sun or moon still reads. */
+.wxs__clouds[data-partly] .wxs__cloud { --c: rgba(255, 255, 255, 0.38); }
+
+/* Rain and storm clouds are heavier and darker; snow's are pale. */
+.wxs[data-sky="rain"] .wxs__cloud  { --c: rgba(200, 210, 228, 0.42); }
+.wxs[data-sky="storm"] .wxs__cloud { --c: rgba(120, 128, 150, 0.6); }
+.wxs[data-sky="snow"] .wxs__cloud  { --c: rgba(240, 244, 255, 0.55); }
+
+/* ── Fog: wide bands that lean back and forth ── */
+.wxs__fog {
+  position: absolute;
+  left: -20%;
+  width: 140%;
+  height: 34%;
+  border-radius: 50%;
+  background: rgba(230, 235, 245, 0.3);
+  filter: blur(14px);
+  animation: wxs-sway-wide 18s ease-in-out infinite alternate;
+}
+.wxs__fog--1 { top: 38%; }
+.wxs__fog--2 { top: 66%; animation-duration: 24s; animation-direction: alternate-reverse; }
+
+/* ── Rain and snow: tiled sheets sliding by exactly one tile (PRECIP_TILE, 160px) per loop, so
+   the wrap is invisible. Two sheets at different speeds give the fall its depth. ── */
+.wxs__precip {
+  position: absolute;
+  inset: -12% -18%;
+}
+.wxs__precip--rain { transform: rotate(12deg); }
+
+.wxs__sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -160px;
+  height: calc(100% + 160px);
+  background-repeat: repeat;
+  will-change: transform;
+  animation-name: wxs-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+.wxs__sheet--far { opacity: 0.75; }
+
+/* Snow sways as it falls: the near sheet one way, the far one the other. */
+.wxs__precip--snow .wxs__sheet--near { animation-name: wxs-fall, wxs-snow-sway-near; }
+.wxs__precip--snow .wxs__sheet--far  { animation-name: wxs-fall, wxs-snow-sway-far; }
+.wxs__precip--snow .wxs__sheet {
+  animation-timing-function: linear, ease-in-out;
+  animation-direction: normal, alternate;
+}
+
+/* ── Lightning: two quick flickers every nine seconds, well under three a second ── */
+.wxs__flash {
+  position: absolute;
+  inset: 0;
+  background: rgba(225, 232, 255, 1);
+  opacity: 0;
+  animation: wxs-flash 9s linear infinite;
+}
+
+@keyframes wxs-spin  { to { transform: rotate(360deg); } }
+@keyframes wxs-pulse { 0%, 100% { opacity: 0.85; transform: scale(1); } 50% { opacity: 1; transform: scale(1.06); } }
+@keyframes wxs-drift { from { transform: translateX(0); } to { transform: translateX(400%); } }
+@keyframes wxs-sway-wide { from { transform: translateX(-6%); } to { transform: translateX(6%); } }
+@keyframes wxs-fall  { from { transform: translateY(0); } to { transform: translateY(160px); } }
+@keyframes wxs-snow-sway-near { from { translate: -10px 0; } to { translate: 10px 0; } }
+@keyframes wxs-snow-sway-far  { from { translate: 6px 0; } to { translate: -6px 0; } }
+/* Peaks at 0.5: measured over storm's darkened sky and under the scrim, white text stays above 4.5:1. */
+@keyframes wxs-flash {
+  0%, 60%  { opacity: 0; }
+  61%      { opacity: 0.5; }
+  62%      { opacity: 0.08; }
+  63.5%    { opacity: 0.42; }
+  66%, 100% { opacity: 0; }
+}
+
+/* ════════════════════════════════════════════════════════════
+   WEATHER GLYPH — the reading's icon, with its weather moving
+   ════════════════════════════════════════════════════════════ */
+
+.wxg { display: block; flex-shrink: 0; overflow: visible; }
+
+/* Only the reading's own icon moves: an SVG animated from inside repaints every frame. */
+.wx__fday .wxg * { animation: none; }
+
+.wxg__rays {
+  transform-origin: 12px 12px;
+  animation: wxs-spin 24s linear infinite;
+}
+
+.wxg__moon {
+  transform-origin: 12px 12px;
+  animation: wxg-rock 6s ease-in-out infinite alternate;
+}
+
+.wxg__cloud { animation: wxg-bob 5s ease-in-out infinite alternate; }
+
+.wxg__drop {
+  animation: wxg-drop var(--wxg-dur, 0.9s) linear infinite;
+  animation-delay: var(--wxg-delay, 0s);
+}
+.wxg__flake {
+  animation: wxg-flake 2.4s linear infinite;
+  animation-delay: var(--wxg-delay, 0s);
+}
+.wxg__bolt { animation: wxg-bolt 3s linear infinite; }
+
+@keyframes wxg-bob   { from { transform: translateX(-0.6px); } to { transform: translateX(0.6px); } }
+@keyframes wxg-rock  { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
+@keyframes wxg-drop  {
+  0%   { transform: translate(0.5px, -3px); opacity: 0; }
+  20%  { opacity: 1; }
+  80%  { opacity: 1; }
+  100% { transform: translate(-1px, 3px); opacity: 0; }
+}
+@keyframes wxg-flake {
+  0%   { transform: translate(0, -3px); opacity: 0; }
+  25%  { opacity: 1; }
+  50%  { transform: translate(0.8px, 0); }
+  75%  { opacity: 1; }
+  100% { transform: translate(-0.4px, 3px); opacity: 0; }
+}
+@keyframes wxg-bolt {
+  0%, 70%   { opacity: 1; }
+  72%       { opacity: 0.2; }
+  74%       { opacity: 1; }
+  76%       { opacity: 0.3; }
+  78%, 100% { opacity: 1; }
+}
+
+/* DESIGN.md §6: motion is disable-able. The sky stays drawn, just still, with the
+   rain and snow frozen mid-fall at their seeded heights rather than gone. */
+@media (prefers-reduced-motion: reduce) {
+  .wxs *,
+  .wxs *::before,
+  .wxs *::after,
+  .wxg * {
+    animation: none !important;
+  }
+  .wxs__flash { display: none; }
+}

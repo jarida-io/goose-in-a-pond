@@ -60,6 +60,7 @@ Release builds add features on top of the default (which includes `mesh`): the J
 | `pond-adapters-whisper` | In-process ASR with `whisper-rs`: `WhisperRsInput` (voice input) and `WhisperKeywordDetector` (wake word) | live |
 | `pond-adapters-kokoro` | Kokoro-82M TTS (`KokoroOutput`) via `ort`; the only TTS engine | live |
 | `pond-adapters-silero` | Silero VAD (ONNX) as a `SpeechDetector` for end of speech; `vad_backend = "rms"` falls back to the energy gate | live |
+| `pond-adapters-light-ring` | The light ring's states drawn on APA102 or WS2812 over SPI, a microcontroller over serial, or a log (`POND_LIGHT_RING`, [pond-light-ring.md](pond-light-ring.md)) | live |
 | `pond-ear` | Std-only wake word, voice activity, Voice Match and echo cancellation on one front end, with its own `pond-ear` binary. See [pond-ear.md](../developer/pond-ear.md) | standalone (no crate depends on it) |
 
 ### Devices, sensing and context sources
@@ -67,7 +68,7 @@ Release builds add features on top of the default (which includes `mesh`): the J
 | Crate | Purpose | Status |
 |---|---|---|
 | `pond-adapters-matter` | `DeviceControlPort` over GIAP's own `matter-server/` (matter.js) on the loopback `giap-matter` WebSocket; installs and spawns that server under `<data_dir>/matter-server/app/` | live |
-| `pond-adapters-vision` | camera capture (a Jetson's NVDEC, NVJPG and VIC through gst-launch, including VIC's 416-wide detector picture at 5 fps, else the camera's own JPEGs or full decoding through ffmpeg), motion differencing, and person tracks that raise one event per person, into `camera_events` and the EventBus; the `VisionSupervisor` that keeps capture matched to settings and camera consent; the live-frame registry behind the camera routes | live, gated by settings (`cameras_enabled` and `vision_enabled`, plus a configured or discovered camera) |
+| `pond-adapters-vision` | camera capture (a Jetson's NVDEC, NVJPG and VIC through gst-launch, including VIC's 416-wide detector picture at 5 fps, else the camera's own JPEGs or full decoding through ffmpeg), motion differencing, person tracks that raise one event per person, and parcel tracks that raise one `package` event per parcel left (and `package_removed` when it goes), in daylight only: after civil dusk at the home's location (`domain::daylight`, worked out on the device; 06:00 to 19:00 local without a location) a parcel is logged and never announced, a capture per camera (the main one and each of `vision_extra_cameras`), the doorstep ears that raise `delivery_speech` when someone at a camera says they have a delivery (off unless that camera is set to listen), into `camera_events` and the EventBus; the `VisionSupervisor` that keeps capture matched to settings and camera consent; the live-frame registry behind the camera routes | live, gated by settings (`cameras_enabled` and `vision_enabled`, plus a configured or discovered camera) |
 | `pond-adapters-vision-onnx` | YOLOX-Nano: where people, pets and packages are, for the person tracks and motion labels | feature `vision-onnx` |
 | `pond-adapters-face-onnx` | ONNX face detection and embedding (`FaceEmbeddingExtractor`) | feature `face-onnx` |
 | `pond-adapters-weather` | `OpenMeteoWeatherAdapter` and `Geocoder` (keyless Open-Meteo, 15-minute cache); defines the `WeatherProvider` trait itself | live |

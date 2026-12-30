@@ -57,6 +57,7 @@ const BASE: AppState = {
   debriefContext: null,
   requestedConversation: null,
   requestedWatch: null,
+  requestedRecording: false,
 };
 
 function msg(overrides?: Partial<TranscriptMessage>): TranscriptMessage {
@@ -399,5 +400,18 @@ describe("reducer — schedule pop-ups", () => {
     // How it ended replaces the running one.
     s = reducer(s, { type: "SCHEDULE_RESULT", payload: { ...running("run-9"), status: "completed" } });
     expect(s.scheduleToasts.map((t) => `${t.id}:${t.status}`)).toEqual(["run-9:completed", "run-10:running"]);
+  });
+});
+
+describe("REQUEST_RECORDING / TAKE_RECORDING_REQUEST", () => {
+  it("raises the request once and clears it when taken", () => {
+    const asked = reducer(BASE, { type: "REQUEST_RECORDING" });
+    expect(asked.requestedRecording).toBe(true);
+    const taken = reducer(asked, { type: "TAKE_RECORDING_REQUEST" });
+    expect(taken.requestedRecording).toBe(false);
+  });
+
+  it("taking with nothing requested returns the same state", () => {
+    expect(reducer(BASE, { type: "TAKE_RECORDING_REQUEST" })).toBe(BASE);
   });
 });

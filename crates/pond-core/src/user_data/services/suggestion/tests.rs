@@ -182,11 +182,11 @@ fn engine() -> SuggestionSnapshot {
     s.anchors = vec![summit, diani, lamu, fielder];
     s.facts = vec![fact(
         FactCategory::Home,
-        "Lives in Ndenderu with family",
+        "Lives in Naivasha with family",
         &[TOOL_WEATHER_FORECAST],
         40.0,
     )];
-    s.home_place = Some("Ndenderu".to_string());
+    s.home_place = Some("Naivasha".to_string());
     s.tools_ready = tools_ready(true, true, true);
     s
 }
@@ -505,7 +505,7 @@ fn every_offered_suggestion_carries_a_number_or_a_name() {
     for s in &cards {
         assert!(
             s.because.chars().any(|c| c.is_ascii_digit())
-                || ["Nairobi", "Diani", "Ndenderu", "Fielder"]
+                || ["Nairobi", "Diani", "Naivasha", "Fielder"]
                     .iter()
                     .any(|name| s.because.contains(name)),
             "{}'s reason quotes nothing the pond measured: {}",
@@ -953,15 +953,15 @@ fn a_shared_anchor_gives_only_its_questions() {
 fn a_home_line_with_a_weather_hint_asks_about_the_weekend_there() {
     let s = engine();
     let hint = card(&s, "fact_hint");
-    assert_eq!(hint.prompt, "What's the weather in Ndenderu this weekend?");
+    assert_eq!(hint.prompt, "What's the weather in Naivasha this weekend?");
     assert_eq!(
         hint.because,
-        "On your fact sheet: Lives in Ndenderu with family."
+        "On your fact sheet: Lives in Naivasha with family."
     );
     assert_eq!(hint.answered_by, GROUP_WEATHER);
     let (source, fact) = grounding_of(&hint);
     assert_eq!(source, format!("fact:{}", s.facts[0].id));
-    assert_eq!(fact, "Lives in Ndenderu with family");
+    assert_eq!(fact, "Lives in Naivasha with family");
 
     let mut s = engine();
     s.home_place = None;
@@ -1020,7 +1020,7 @@ fn a_fact_hint_comes_only_from_the_members_active_lines_with_a_fixed_ask() {
     let fits = || {
         fact(
             FactCategory::Home,
-            "Lives in Ndenderu with family",
+            "Lives in Naivasha with family",
             &[TOOL_WEATHER_FORECAST],
             40.0,
         )
@@ -1046,7 +1046,7 @@ fn the_fact_hint_takes_turns_among_the_best_lines_by_day() {
         fact(FactCategory::Food, "Eats no pork", &[TOOL_SEARCH_WEB], 20.0),
         fact(
             FactCategory::Home,
-            "Lives in Ndenderu with family",
+            "Lives in Naivasha with family",
             &[TOOL_WEATHER_FORECAST],
             40.0,
         ),

@@ -286,7 +286,7 @@ mod tests {
     async fn a_personal_value_is_withheld() {
         let (repo, log) = audited();
         let mut s = repo.get().await.unwrap();
-        s.user_name = "Arlene".into();
+        s.user_name = "Halima".into();
         repo.update(&s).await.unwrap();
 
         let events = log.all();

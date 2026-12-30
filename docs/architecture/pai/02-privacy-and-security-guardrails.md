@@ -498,12 +498,15 @@ have reported it. When adding a sender, ask what the guard can SEE, not what it 
 > to cut the prompt's tool payload, and it was the pond's only staging-and-confirmation surface. The
 > paragraph below describes what was there; read it as history, not as a mechanism to grep for.
 >
-> What survives: the rule it carried is now prose on `set_device_state`'s own description — unlocking
-> a door or disarming an alarm needs the user's explicit go-ahead in the same message. That is a
-> prompt-surface control, weaker than a tool that could not execute without a second call. The event
-> log still records every action; nothing reads it back through a tool now that `giap-audit` is gone
-> either. **A replacement gate is unbuilt, and PAI-2 P-outbound should be treated as regressed rather
-> than satisfied until one exists.**
+> What survives: from 2026-12-15 unlocking a door is a mechanism again, not prose.
+> `user_data/services/unlock_go_ahead.rs` holds a conversation's first unlock request and lets it
+> through only on a call from a later turn of the same session (told apart by
+> `TurnAuthorityRegistry::turn_serial`, which the model cannot choose), within two minutes. A
+> schedule, a direct dispatch and an untraceable call never unlock, and undo never restores
+> "unlocked". The event log still records every action; nothing reads it back through a tool now
+> that `giap-audit` is gone either. **For sending, posting, publishing and deleting through a
+> connector, a replacement gate is unbuilt, and PAI-2 P-outbound should be treated as regressed
+> rather than satisfied until one exists.**
 
 `giap-draft` was unconditionally registered as a safety extension and models saved / listed /
 approved / rejected. Every side-effecting action from a connector — send, post, publish, delete —

@@ -569,7 +569,7 @@ impl Runner {
                         }
                         let name = self.writer.member_name(&member).await;
                         let text = speech::speaker_text(&digest, name.as_deref());
-                        if let Err(e) = announcer.announce(&text).await {
+                        if let Err(e) = announcer.read_out(&text).await {
                             tracing::warn!(target: "giap::trace", kind = "news_speak_failed", error = %e);
                         }
                     }

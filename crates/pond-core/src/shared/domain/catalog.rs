@@ -147,7 +147,7 @@ pub fn catalog(inputs: &CatalogInputs<'_>) -> Vec<CatalogItem> {
              somewhere, or when something happens.",
             "list-checks",
             on_if(inputs.served.todos),
-            Some("Remind me to call Emmanuel when I get home."),
+            Some("Remind me to call Brian when I get home."),
             Some("todos"),
         ),
         item(

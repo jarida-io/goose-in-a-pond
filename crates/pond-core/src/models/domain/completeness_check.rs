@@ -5,7 +5,7 @@
 //! calls is hidden by goose; one WITH tool calls stays visible, and the pond's stream then moves
 //! the answer already shown into working notes (text before a tool call is the model at work) and
 //! shows whatever the model writes next. So after a real answer, the check can only replace it,
-//! and on the Jetson it replaced "Your girlfriend is Arlene" with a refusal. The check is kept
+//! and on the Jetson it replaced "Your sister is Halima" with a refusal. The check is kept
 //! for what it is for: a turn that ended without an answer, or one in which a tool failed and
 //! the model may still put that right.
 

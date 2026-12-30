@@ -269,7 +269,7 @@ describe("the Pond's household notices", () => {
       vi.useRealTimers();
     });
     const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
-    const unlocked = { category: "alert", title: "My Pond unlocked", body: "Emmanuel's A57 unlocked it.", data: { open: "my_pond" } };
+    const unlocked = { category: "alert", title: "My Pond unlocked", body: "Brian's A57 unlocked it.", data: { open: "my_pond" } };
     appState.householdNotices = [
       notice({ id: "a1", ...unlocked, timestamp: at(6) }),
       notice({ id: "a2", ...unlocked, timestamp: at(60) }),

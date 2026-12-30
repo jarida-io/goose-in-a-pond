@@ -1,0 +1,133 @@
+/* Appearance → Wallpaper. Tiles follow the accent swatches: selected is elevation, not hue. */
+
+.wpcard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 10px 14px;
+}
+
+.wpcard__tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.wptile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  color: var(--color-text);
+}
+
+.wptile__swatch {
+  width: 96px;
+  height: 60px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wptile__swatch[data-empty] {
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+.wptile[data-active="true"] .wptile__swatch {
+  border: 2px solid var(--color-text);
+  box-shadow: 3px 3px 0 var(--border-ink);
+  transform: translate(-2px, -2px);
+}
+
+.wptile__swatch svg {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+
+.wptile__name {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.wptile:focus-visible .wptile__swatch {
+  outline: 2px solid var(--focus-ring, var(--pp));
+  outline-offset: 2px;
+}
+
+.wpcard__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wpcard__file {
+  display: none;
+}
+
+.wpcard__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.wpcard__btn:hover:not(:disabled) { background: var(--pp-50); }
+.wpcard__btn:disabled { opacity: 0.6; cursor: progress; }
+.wpcard__btn--quiet { color: var(--mut); }
+
+.wpcard__btn:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--pp));
+  outline-offset: 1px;
+}
+
+.wpcard__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--mut);
+}
+
+.wpcard__error {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-danger, #b42318);
+}
+
+.wpcard__dim {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wpcard__dim input[type="range"] {
+  width: 160px;
+  accent-color: var(--color-accent);
+}
+
+.wpcard__pct {
+  min-width: 3.5ch;
+  font: 600 12px var(--font-mono, "JetBrains Mono", ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wptile__swatch { transition: none; }
+}

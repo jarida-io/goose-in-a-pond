@@ -289,6 +289,8 @@ coordinates (`kind=location_from_phone`, `kind=weather_place`).
 | GET | /sessions/{session_id}/messages | token +onb | | Messages, paged |
 | DELETE | /sessions/{session_id}/messages/{message_id} | token +onb | | Delete a message and every later one |
 | PUT | /sessions/{session_id}/messages/{message_id}/feedback | token +onb | | Like, dislike or clear |
+| PUT | /sessions/{session_id}/messages/{message_id}/correction | token +onb | | Correct a reply in one line; Goose keeps it as a lesson |
+| DELETE | /sessions/{session_id}/messages/{message_id}/correction | token +onb | | Undo a correction and its lesson |
 | POST | /sessions/{session_id}/messages/{message_id}/offer | token +onb | | Take or pass over the suggestion a message offers |
 | GET | /sessions/{session_id}/attachments/{attachment_id} | token +onb | | Raw bytes of one chat image |
 | POST | /sessions/{session_id}/compact | token +onb | | Compact this session now |
@@ -370,6 +372,11 @@ coordinates (`kind=location_from_phone`, `kind=weather_place`).
 | Method | Path | Auth | Also | Summary |
 |---|---|---|---|---|
 | GET | /devices/self | token | paired device | The caller's device and its member |
+| GET | /devices/self/link | token | paired device | Whether this dashboard waits on a link, and, while it is nobody's, the members it may ask to become |
+| POST | /devices/self/link | token | unlinked dashboard | Ask to become a member's; only that member's phones are told |
+| GET | /device-links | token | the member, or the main member | Link requests the caller may answer |
+| POST | /device-links/{id}/approve | token | the member, or the main member | The dashboard becomes that member's; their dashboards unseen for 7 days are retired |
+| POST | /device-links/{id}/decline | token | the member, or the main member | Turn it away |
 | POST | /devices/{id}/push-token | token | own device | Set the device's push token |
 | DELETE | /devices/{id}/push-token | token | own device | Remove it |
 | GET | /notifications/stream | token | own device | Notifications for one device (SSE) |
@@ -614,6 +621,16 @@ Contract and refusals: [pond administrator](architecture/pond-administrator.md#w
 | GET | /faces/debug/eval | token +onb | | FAR/FRR threshold sweep |
 | DELETE | /users/{profile_id}/biometrics | token +onb | | Forget a member's biometric data |
 
+### Presence from members' phones
+
+A member links their own phone so the pond knows when they are home (`docs/developer/bluetooth-audio.md`). The caller is the phone its token was issued to, and the member is whoever that device belongs to; nobody else can link or unlink it.
+
+| Method | Path | Auth | Also | Summary |
+|---|---|---|---|---|
+| GET | /presence/phone | token | | `{linked}`, and when linked `{bluetooth_name, bluetooth_address, home, last_seen, linked_at}` |
+| POST | /presence/phone | token | | `{device_name}`: link this phone to the paired Bluetooth device of that name. 409 `phone_not_paired`, `phone_name_ambiguous` (also when it may be another member's phone) or `device_has_no_member`; 503 `bluetooth_unavailable` |
+| DELETE | /presence/phone | token | | Unlink this phone |
+
 ### Mesh
 
 | Method | Path | Auth | Also | Summary |
@@ -832,6 +849,26 @@ pairing_request: {request_id, claim_secret, expires_at}}` with no tokens. The ph
 
 A request lasts ten minutes and at most five wait at once. Each one raises the household alert "A
 phone asks to pair", whose `data` is `{open: "devices", action: "pairing_request", request_id}`.
+
+### Linking a dashboard to its member
+
+A dashboard keeps its client id in the browser's storage, which is per address, so a new address,
+another browser or cleared site data pairs it again as a device that belongs to nobody, and it then
+reads only the conversations bound to nobody. It asks to become a member's; the member answers from
+a device already theirs (or the main member does). Nothing changes until then. Code:
+`crates/pond-api/src/device_link.rs`, rules in `pond_core::user_data::domain::device_link`.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /devices/self/link` | | `{device_id, name, device_type, linked_to: {id, name}\|null, pending: {request_id, profile_id, name, expires_at}\|null, members: [{id, name}]}`; `members` is empty once linked; guests are never offered |
+| `POST /devices/self/link` | `{profile_id}` | `{request_id, expires_at, delivered}`. 409 `not_a_dashboard` from a phone, 409 `already_linked`, 400 `not_a_member`. Asking again replaces the open request. `delivered` false means none of that member's phones could be told |
+| `GET /device-links` | | `{requests: [{id, device_id, device_name, profile_id, created_at, expires_at}]}`, only those the caller may answer; empty from an unattributed device |
+| `POST /device-links/{id}/approve` | | `{id, approved: true, retired: [device_id]}`. 403 `not_yours_to_answer`, 404 `no_such_request` once answered or after 10 minutes |
+| `POST /device-links/{id}/decline` | | `{id, approved: false, retired: []}` |
+
+The member's phones get an `action_required` notice opening Devices with
+`{"action": "device_link", "request_id": ..., "quiet_pass": true}`: it goes out in quiet hours too, since
+the member asked for it at the dashboard just then and it lapses in ten minutes.
 The routes that change the lock or answer a request take the main member's own device, or any
 member's device whose My Pond unlock is live; others get `403 pairing_main_member_only`. The PIN is
 kept as a PBKDF2 verifier; five wrong tries are free, then one per 30 s, doubling to one per hour.
@@ -898,7 +935,7 @@ factory_reset_unavailable`.
 | `erasing_data` | Every schedule is deleted with its runs, then the household's files, the engine's session store, stored secrets, `pond_logs.db`'s household tables, `pond_vectors.db`, and last `pond_system.db`, whose pairing lock goes back to a fresh install's: no main member, no recovery PIN |
 | `speaking_goodbye` | The pond says goodbye and re-arms its setup card |
 | `reopening_onboarding` | Onboarding restarts at `Welcome` |
-| `forgetting_wifi` | The host's Wi-Fi station is asked to forget its saved networks, best effort. Today the shared station refuses (`unsupported`, logged), so saved networks stay |
+| `forgetting_wifi` | Runs 2 s after the answer, so a caller on the pond's Wi-Fi still gets it; the status route reads `active: false` by then. Best effort: on Linux NetworkManager deletes every saved Wi-Fi profile and the pond leaves its network. macOS refuses (`not_permitted`), and a radio busy with a scan or join keeps them (`busy`); both are logged |
 
 The household's files are, under the data directory: `attachments/`, `snapshots/`, `memory/`,
 `audio/`, `report-images/`, `news-audio/`, `engine/data/prompt-cache/`,
@@ -909,7 +946,7 @@ TLS identity, the setup and admin cards, prompt templates and the pond's own log
 A table in `pond_system.db` or `pond_logs.db` with no rule in `db.rs` stops the reset before it
 erases anything.
 
-**Answers.** `200 {routines}` once every step has run. A failure in `erasing_data` or
+**Answers.** `200 {routines}` after `reopening_onboarding`. A failure in `erasing_data` or
 `reopening_onboarding` answers `500 {error: "factory_reset_failed", step, reason, routines}`: the
 reset stops there, schedules it paused and did not delete fire again, and Wi-Fi is kept. After a
 failed `erasing_data` onboarding is as it was and, since `pond_system.db` is erased last, the
@@ -917,9 +954,9 @@ pond's name is still there for the reset to run again; after a failed `reopening
 household is gone and `POST /onboard/reset` from the host reopens setup. Notifying, revoking, the
 goodbye and the Wi-Fi are best effort.
 
-The reset runs as its own task: a caller that disconnects does not stop it. While it runs, every
+The reset runs as its own task: a caller that disconnects does not stop it. Until it answers, every
 `/api/` request except the reset's own two routes and `GET /health` answers
-`503 {error: "pond_resetting"}`.
+`503 {error: "pond_resetting"}`; nothing is held back while the Wi-Fi is forgotten.
 
 ## Connections and setup card
 
@@ -1089,9 +1126,11 @@ All chat history lives in `pond_system.db`.
 | `GET /sessions` | `?surface=here,goose` (optional) | `{sessions: [{id, title, preview, message_count, total_prompt_tokens, total_completion_tokens, model_name, surface, started_here, created_at, updated_at}]}` |
 | `PATCH /sessions/{session_id}` | `{title}` | `{session_id, title}` |
 | `DELETE /sessions/{session_id}` | | `204`, also for a missing session |
-| `GET /sessions/{session_id}/messages` | `?limit=` (default 100, max 500), `?offset=` | `{messages: [...]}`. Without `offset`, the newest `limit`; with it, oldest-first from `offset` |
+| `GET /sessions/{session_id}/messages` | `?limit=` (default 100, max 500), `?offset=` | `{messages: [...]}`. Without `offset`, the newest `limit`; with it, oldest-first from `offset`. A corrected reply carries `correction: {text, lesson?}`; `lesson` is absent once Goose no longer keeps it, or when Goose already knew it |
 | `DELETE /sessions/{session_id}/messages/{message_id}` | | `204`; the client then resubmits |
-| `PUT .../messages/{message_id}/feedback` | `{liked: true \| false \| null}` | `204` |
+| `PUT .../messages/{message_id}/feedback` | `{liked: true \| false \| null}` | `204`, recording the calling member; `404` for another member's conversation |
+| `PUT .../messages/{message_id}/correction` | `{text}` | `{correction: {text, lesson: {id, text}}}`. Also a down vote; replaces an earlier correction and its lesson. `400` for empty text, `422` for anything but Goose's reply, `404` for another member's conversation |
+| `DELETE .../messages/{message_id}/correction` | | `204`; the lesson the correction added goes, the vote stays |
 | `POST .../messages/{message_id}/offer` | `{take: bool}` | `{state: "done" \| "dismissed", prompt}`; `prompt` is what to send as the member's own turn, `null` when passed over. `409` with `state` once answered, `404` for a message with no offer |
 | `GET /sessions/{session_id}/attachments/{attachment_id}` | | Raw bytes, `Content-Type`, `Cache-Control: private, max-age=31536000, immutable`; `404` if the attachment is not this session's |
 | `POST /sessions/{session_id}/compact` | | `200` with `status` and `reason`; `404` only for an unknown session |
@@ -1337,7 +1376,7 @@ for any other device the stream marks what it sends delivered. Each SSE `data` i
 |---|---|---|
 | `action` | `open_url`, `ride_offer`, `ride_update` | travel; see [architecture/rides-and-maps.md](architecture/rides-and-maps.md) |
 | `action` | `form_confirm` (with `id`, `site`, `label`) | a POST form waiting for the member's yes; see [Web forms](#web-forms-and-spoken-watch-alerts) |
-| `open` | `schedule` (with `schedule_id`, `run_id`), `devices`, `chat`, `models`, `extensions`, `remote_access` | schedule runs, pairing outcomes, Matter, proposals, system notices |
+| `open` | `schedule` (with `schedule_id`, `run_id`), `devices`, `chat`, `models`, `extensions`, `remote_access`, `check_in` | schedule runs, pairing outcomes, Matter, proposals, system notices, [health check-ins](architecture/my-goose-hub.md) |
 | `kind` | a system notice's catalogue name, e.g. `model_downloaded`; `pond_warmup` for the live-only warm-up status | system notices, warm-up |
 | `transient` | `true` | every live-only status (`publish_live`, the warm-up): never queued, never in the history; a notification centre leaves it out |
 
@@ -1400,7 +1439,8 @@ exist. At most 500 ids per request (`400` beyond); `403`, `500` and `503` as abo
 `CameraEvent` is `{id, camera_id, event_type, confidence, snapshot_path, snapshot_url, metadata,
 acknowledged, created_at}`. `snapshot_url` is `/api/v1/camera/events/{id}/snapshot`, or null when
 the event has no snapshot. `metadata` is an object or null; pond vision events carry
-`{changed_fraction?, source, face_detected, face_unknown, track_id?, identified_profile?,
+`{changed_fraction?, source, face_detected, face_unknown, track_id?, parcel_id?, parcel_source?,
+confirmed?, judge_reason?, identified_profile?,
 identified_name?, face_confidence?, face_bbox?, face_landmarks?}`. With the YOLOX detector the pond
 follows people instead of sampling motion: it looks five times a second while anyone is in view or
 for 5 s after any change of 2% of the picture (or `vision_motion_threshold`, if lower), and each
@@ -1408,8 +1448,76 @@ person seen on two looks running becomes a track. A track raises one
 `person` event when it starts and one more when its face is first recognised (faces are tried once
 a second, five times at most); both carry its `track_id`, and `changed_fraction` only when the
 frame also moved. A person unseen for 3 s is gone, so coming back is a new track. While anyone is
-followed no other motion event is raised; otherwise motion is named by the same look (`pet`,
-`package`, else `motion`) under the cooldown.
+followed no other motion event is raised; otherwise motion is named by the same look (`pet`, else
+`motion`) under the cooldown.
+
+Motion is never named `package`. The detector's package label is a proxy (COCO has no parcel
+class; backpacks, handbags and suitcases stand in), so one look cannot tell a parcel left on the
+step from a bag carried past, and many parcels are never one of its boxes at all. Two watchers
+find parcels instead:
+
+- **The detector's package boxes** (`parcel.rs`). One counts when it has kept its place for 20 s,
+  no person's box covers it, and a person was in view within 10 s before it appeared or while
+  it waited.
+- **A change in the empty scene** (`scene.rs`), for what the detector cannot name: a cardboard
+  box, a sack, a soft bag. The pond keeps the motion check's luma grid of the scene while nobody
+  is in it. Once a person has come and gone and the scene has been still for 20 s, each region
+  that differs from the empty scene, largest first and at most three a visit, is a candidate
+  when it covers between 0.2% and 25% of the picture, reaches less than 90% across it, and is
+  not a sliver (at most 3 grid cells across and three times as long: a door's edge, a shadow, a
+  person at the frame's edge). A candidate gets a second look 10 s later and is dropped (outcome
+  `gone_before_confirmed`) when its region looks as it did before. A change over more than 35% of
+  the picture is the light or the camera, and only moves the reference on. Each decision is logged as `scene_checked` with its
+  `outcome`.
+
+Each candidate is shown once to the pond's own picture model (`ParcelJudge`, on the inference
+bus's Task lane, waited for at most 30 s) with where to look. A refusal because the board has no room for the picture
+encoder is tried again twice, 10 s apart. With vision and camera consent on, the pond shows the
+model one small picture soon after startup (`picture_model_warmed` in the log), so the encoder is
+loaded while there is room and stays loaded above its memory floor. It is dropped when the model says
+nothing was left; otherwise one `package` event is raised for it. A parcel both watchers see is
+announced once. The event's metadata carries `parcel_id`, `parcel_source` (`detector` or
+`scene`), `confirmed` (`true` when the model saw a parcel, `false` when it could not look, for
+example with a model that reads no pictures or one busy with a person's turn) and `judge_reason`.
+A counted parcel that goes (unseen for 60 s, or its region back to how the scene was before)
+raises `package_removed`, which an event-type filter keeps wherever `package` is enabled. To judge
+a change to these rules on recorded doorstep clips, run `cargo run --release -p
+pond-adapters-vision-onnx --example vision_eval -- --manifest <clips.json> --model
+<yolox_nano.onnx>`; the example's header documents the manifest.
+
+**More than one camera.** `vision_extra_cameras` lists cameras beside the main one
+(`vision_camera_url`, else a discovered camera), each `{"id", "url", "audio_url",
+"listen_for_deliveries"}`. Each runs its own capture, raises events under its own `id` as
+`camera_id`, and shares the main camera's frame rate, motion sensitivity and event types. An
+entry with no `id` or `url`, a repeated `id` or the main camera's `id` is dropped. Consent and
+`vision_enabled` govern every camera; one removed from the list stops within a settings poll. The
+vision status (`GET /api/v1/vision/status`) still describes the main camera only; each extra
+camera's `live` is in `GET /api/v1/vision/config`, whose `url` has any password removed. Set the
+list with `PUT /api/v1/vision/config` `{"vision_extra_cameras": [...]}`, which replaces it whole. A
+`url` sent back as it was shown keeps the stored password, and a camera sent without `audio_url` or
+`listen_for_deliveries` keeps what it had.
+
+**A delivery heard at the door** (`doorstep_ear.rs`). Each camera has its own ear: the main
+camera's while `vision_listen_for_deliveries` is on, an extra camera's while its
+`listen_for_deliveries` is (all off by default; set them through `PUT /api/v1/vision/config`). An ear
+reads its own audio address (`vision_audio_url`, or an extra camera's `audio_url`), else its
+camera's, as 16 kHz mono through ffmpeg and keeps it in memory only. A camera read from a device
+path (`/dev/video2`) carries no audio, so a USB camera's microphone is named as `alsa:<device>`
+(for example `alsa:hw:CARD=C920,DEV=0`) or `pulse:<source>`. `GET /api/v1/vision/config` lists
+every running ear under `ears` with its loudness over the last second (`level_dbfs`), whether a
+person was seen recently enough to listen (`listening`) and `last_speech_at`, never what was said. Silero marks speech, and only within 90 s of a `person` event on that
+camera is a spoken segment (at most 8 s) cut and written down by serve's Whisper, in the slot the
+room uses. Whisper is given the delivery nouns (`DELIVERY_PROMPT`) as the text before the
+segment, so a small model writes "parcel" rather than "puzzle"; a transcript that loops on one
+phrase (`is_looping`) is Whisper's and is dropped. A transcript with no delivery word (English and Swahili words and courier names in
+`delivery_speech.rs :: DELIVERY_PHRASES`) is dropped without asking anything. One with a word is
+put to the chat model with a fixed yes-or-no question (`DeliverySpeechJudge`, Task lane); a no
+drops it, and a yes or an answer it could not give raises one `delivery_speech` event per visit.
+Its metadata carries `source: "doorstep_audio"`, `phrase`, `transcript`, `confirmed` and
+`judge_reason`; the transcript never goes to the log. An event-type filter keeps it wherever
+`package` is enabled. `GET /api/v1/vision/config` reports `vision_listen_for_deliveries` and
+`vision_audio_url_set`, never the audio address. Whisper's English model does not write Swahili
+down, so Swahili words are matched only as far as the transcript carries them.
 
 With `cameras_enabled` off, the snapshot, stream, event-snapshot and SSE routes and
 `POST /faces/register-from-camera` answer `403 {"error", "reason": "cameras_disabled"}`, read from
@@ -1788,7 +1896,8 @@ bearer-token middleware applies, with its own 20-a-minute limit and a 4 KiB body
 
 | Route | Request | Response |
 |---|---|---|
-| `GET /api/v1/remote-access/configuration` | | `{enabled, controlUrl, state, lapsesAt, enableFrom}` for a paired device; `403` otherwise. While off, `enableFrom` lists where it can be turned on (`["dashboard"]`); `null` while on |
+| `GET /api/v1/remote-access/configuration` | | `{enabled, controlUrl, state, lapsesAt, enableFrom}` for a paired device; `403` otherwise. While off, `enableFrom` lists where it can be turned on (`["dashboard"]`, plus `"ownerPhone"` once the household is registered); `null` while on |
+| `PUT /api/v1/remote-access/enabled` | `{enabled}` (unknown fields refused) | `{accepted}`; turns outside access on, with the coordinator the Pond already has, or off. Owner's phone on the home network only; `403` with `{error, who_can_grant}` otherwise, and `409 not_registered` when turning on a household the dashboard has not registered |
 | `POST /api/v1/remote-access/enrollment` | `{authUrl, nodeKey, machineKey}` (unknown fields refused) | the enrollment; `409` while a revocation is pending |
 | `POST /api/v1/remote-access/recovery` | | `{id}` for the host to approve |
 | `GET/POST/DELETE /api/v1/remote-access/recovery/{id}` | | poll, execute (after approval) or cancel |

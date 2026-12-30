@@ -1998,7 +1998,7 @@ async fn a_primary_profile_that_names_no_member_is_refused_and_nothing_is_saved(
         .clone()
         .oneshot(put(
             "/api/v1/settings",
-            serde_json::json!({ "primary_profile_id": "Jerry", "home_name": "Exile" }),
+            serde_json::json!({ "primary_profile_id": "Jerry", "home_name": "Lakeside" }),
         ))
         .await
         .unwrap();
@@ -2015,7 +2015,7 @@ async fn a_primary_profile_that_names_no_member_is_refused_and_nothing_is_saved(
         "a refused patch must not replace the member already named"
     );
     assert_ne!(
-        settings["home_name"], "Exile",
+        settings["home_name"], "Lakeside",
         "a refused patch saves none of its keys"
     );
 }

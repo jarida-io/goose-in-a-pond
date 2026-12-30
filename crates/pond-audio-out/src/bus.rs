@@ -27,6 +27,8 @@ pub enum Claim {
     Speech,
     /// A reminder or a schedule's answer.
     Notice,
+    /// A text read out for minutes, such as a news digest.
+    Reading,
     /// The pairing code read aloud.
     Code,
     /// A voice sample the household asked to hear.
@@ -41,12 +43,14 @@ pub enum Claim {
 
 impl Claim {
     /// Which lane of the queue: a waiter in a higher lane goes first and asks a holder in a lower
-    /// one to yield. The person comes first, then what is said to them, then everything else.
+    /// one to yield. The person comes first, then what is said to them, then everything else, and
+    /// last a long reading, which would keep a reminder waiting past its use.
     fn lane(self) -> u8 {
         match self {
-            Claim::Ping => 2,
-            Claim::Turn | Claim::Speech => 1,
-            _ => 0,
+            Claim::Ping => 3,
+            Claim::Turn | Claim::Speech => 2,
+            Claim::Reading => 0,
+            _ => 1,
         }
     }
 }

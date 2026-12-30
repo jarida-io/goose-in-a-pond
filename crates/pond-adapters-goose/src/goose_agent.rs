@@ -2304,6 +2304,7 @@ impl GooseAdapter {
         skills: &str,
         scope: &ProfileScope,
         minimal: bool,
+        window_tokens: usize,
     ) -> SessionGroups {
         use pond_core::mcp::services::tool_selection as sel;
 
@@ -2390,6 +2391,20 @@ impl GooseAdapter {
             None => sel::select_groups(&permitted, scores.as_deref(), floor),
             Some(_) => sel::select_groups_for_later_message(&permitted, scores.as_deref(), floor),
         };
+        let unscored_basis = selection.basis;
+        let selection = sel::fit_unscored_to_window(selection, &permitted, window_tokens);
+        if matches!(selection.basis, sel::SelectionBasis::SmallWindowHatch) {
+            tracing::warn!(
+                target: "giap::trace",
+                kind = "tool_selection_hatch_for_window",
+                session_id = %giap_session_id,
+                unscored = ?unscored_basis,
+                window_tokens,
+                groups_total = permitted.len(),
+                "tool selection could not score this message, and every group would overflow the \
+                 model's window; offering the toolkit hatch instead"
+            );
+        }
 
         if matches!(selection.basis, sel::SelectionBasis::Unmeasured) {
             tracing::info!(
@@ -3603,6 +3618,7 @@ impl GooseAdapter {
                     &skill_selection_signal,
                     &turn_scope,
                     settings.tool_selection_is_minimal(),
+                    effective_ctx as usize,
                 )
                 .await;
             let selected: HashSet<String> =
@@ -3694,7 +3710,7 @@ impl GooseAdapter {
                `delete_vision_automation` for motion, person, or `face:<profile_id>` triggers.\n\
              - To-dos, reminders, timers & schedules (`giap-schedule`): Use `add_reminder` when the \
                person asks to be reminded of something or to put something on their to-dos, at a \
-               time, on a repeat or at a place ('remind me to call Emmanuel when I get home', \
+               time, on a repeat or at a place ('remind me to call Benjamin when I get home', \
                'add renew the logbook to my to-dos'); `list_todos` and `complete_todo` read and \
                tick off that list. Use `set_timer` only for a countdown ('set a timer for 10 \
                minutes'), `create_schedule` for something you do yourself again and again \

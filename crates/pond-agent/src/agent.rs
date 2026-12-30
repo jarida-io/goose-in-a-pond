@@ -542,6 +542,7 @@ impl Agent for PondAgent {
                         completion_tokens: None,
                         reasoning_tokens: None,
                         liked: None,
+                        correction: None,
                         note: None,
                     };
                     if let Err(e) = storage_ref
@@ -724,6 +725,7 @@ mod tests {
                 warmup: false,
                 suggestion_context: None,
                 deep_research_task: None,
+                deep_research_clarify: None,
                 interview: None,
                 device_place: None,
                 device_locked: false,
@@ -752,6 +754,7 @@ mod tests {
                 warmup: false,
                 suggestion_context: None,
                 deep_research_task: None,
+                deep_research_clarify: None,
                 interview: None,
                 device_place: None,
                 device_locked: false,
@@ -838,6 +841,7 @@ mod tests {
             warmup: false,
             suggestion_context: None,
             deep_research_task: None,
+            deep_research_clarify: None,
             interview: None,
             device_place: None,
             device_locked: false,

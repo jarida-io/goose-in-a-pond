@@ -1,0 +1,22 @@
+[package]
+name = "pond-adapters-light-ring"
+description = "The pond's light ring: APA102 or WS2812 over SPI, a microcontroller over serial, or a log"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+pond-core = { path = "../pond-core" }
+tracing   = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpiocdev = "0.7"
+
+# Its tests check which LED each colour lights; CI runs them with the crate's own.
+[[example]]
+name = "gpio_leds"
+test = true

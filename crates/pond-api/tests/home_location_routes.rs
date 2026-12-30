@@ -130,8 +130,8 @@ async fn guessed(pond: &Pond) {
     pond.settings.update(&s).await.unwrap();
 }
 
-fn ndenderu(replace: bool) -> Value {
-    json!({"latitude": -1.193_421, "longitude": 36.744_088, "accuracy_m": 14.0, "name": "Ndenderu", "replace": replace})
+fn naivasha(replace: bool) -> Value {
+    json!({"latitude": -0.717_421, "longitude": 36.431_088, "accuracy_m": 14.0, "name": "Naivasha", "replace": replace})
 }
 
 #[tokio::test]
@@ -142,21 +142,21 @@ async fn a_phone_at_home_replaces_a_guessed_town_with_its_fix_rounded() {
         &pond,
         Method::PUT,
         "/api/v1/location/device",
-        ndenderu(false),
+        naivasha(false),
         From::Home,
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["applied"], true);
-    assert_eq!(body["name"], "Ndenderu");
+    assert_eq!(body["name"], "Naivasha");
 
     let s = pond.settings.get().await.unwrap();
     assert_eq!(
         (s.weather_latitude, s.weather_longitude),
-        (-1.193, 36.744),
+        (-0.717, 36.431),
         "about 110 m, not the house"
     );
-    assert_eq!(s.weather_location_name, "Ndenderu");
+    assert_eq!(s.weather_location_name, "Naivasha");
     assert_eq!(s.weather_location_source, "device");
     assert!(s.weather_location_is_precise());
 }
@@ -170,7 +170,7 @@ async fn a_phone_away_from_home_moves_nothing() {
             &pond,
             Method::PUT,
             "/api/v1/location/device",
-            ndenderu(true),
+            naivasha(true),
             from,
         )
         .await;
@@ -203,7 +203,7 @@ async fn a_place_someone_set_stays_unless_the_person_asks_for_the_phone_fix() {
         &pond,
         Method::PUT,
         "/api/v1/location/device",
-        ndenderu(false),
+        naivasha(false),
         From::Home,
     )
     .await;
@@ -219,14 +219,14 @@ async fn a_place_someone_set_stays_unless_the_person_asks_for_the_phone_fix() {
         &pond,
         Method::PUT,
         "/api/v1/location/device",
-        ndenderu(true),
+        naivasha(true),
         From::Home,
     )
     .await;
     assert_eq!(body["applied"], true, "asked for, it replaces");
     assert_eq!(
         pond.settings.get().await.unwrap().weather_location_name,
-        "Ndenderu"
+        "Naivasha"
     );
 }
 
@@ -234,7 +234,7 @@ async fn a_place_someone_set_stays_unless_the_person_asks_for_the_phone_fix() {
 async fn a_fix_with_no_name_keeps_the_name_and_a_poor_fix_is_refused() {
     let pond = a_pond().await;
     guessed(&pond).await;
-    let mut unnamed = ndenderu(false);
+    let mut unnamed = naivasha(false);
     unnamed.as_object_mut().unwrap().remove("name");
     let (_, body) = call(
         &pond,
@@ -250,7 +250,7 @@ async fn a_fix_with_no_name_keeps_the_name_and_a_poor_fix_is_refused() {
         "Nairobi, Kenya"
     );
 
-    let mut vague = ndenderu(true);
+    let mut vague = naivasha(true);
     vague["accuracy_m"] = json!(5_000.0);
     let (status, body) = call(
         &pond,
@@ -265,7 +265,7 @@ async fn a_fix_with_no_name_keeps_the_name_and_a_poor_fix_is_refused() {
         (StatusCode::UNPROCESSABLE_ENTITY, json!("too_imprecise"))
     );
 
-    let mut nowhere = ndenderu(true);
+    let mut nowhere = naivasha(true);
     nowhere["latitude"] = json!(0.0);
     nowhere["longitude"] = json!(0.0);
     let (status, body) = call(

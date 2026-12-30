@@ -402,7 +402,7 @@ mod tests {
         );
         let reminder = create(json!({
             "kind": "reminder",
-            "text": "call Emmanuel",
+            "text": "call Brian",
             "notes": "",
             "due_at": "2026-11-10T18:00:00+03:00",
             "hooks": [{"kind": "event", "spec": {"source_id": "presence:home", "event": "arrive"}}],

@@ -3,15 +3,19 @@
 
 pub mod annotate;
 mod capture;
+mod close_up;
 mod discovery;
+mod doorstep_ear;
 mod ffmpeg_source;
 mod gst;
 mod jpeg_decode;
 mod jpeg_stream;
 mod live_feed;
 mod motion;
+mod parcel;
 mod pipeline;
 mod process;
+mod scene;
 mod snapshot;
 mod supervisor;
 mod tracker;
@@ -22,6 +26,7 @@ pub use annotate::{
 };
 pub use capture::{open_capture, OpenFuture, OpenedSource, FIRST_FRAME_TIMEOUT};
 pub use discovery::{default_camera_source, detect_v4l2_cameras, DiscoveredCamera};
+pub use doorstep_ear::{ear_status, DetectorFactory, DoorstepEar, EarParts, EarStatus};
 pub use ffmpeg_source::{CaptureConfig, FfmpegFrameSource};
 pub use live_feed::{
     CapturePath, LiveCameraRegistry, SourceKind, SupervisorStatus, VisionBusConfig, VisionState,

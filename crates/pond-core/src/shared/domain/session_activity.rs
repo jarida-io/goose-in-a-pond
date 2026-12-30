@@ -288,7 +288,7 @@ impl ActivityObserver {
 
 // ── Presence ─────────────────────────────────────────────────────────────
 
-/// Which way a household member's presence changed: edges only, never the re-derived level.
+/// What the pond learned about a household member's presence, told only when it changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PresenceTransition {
@@ -296,6 +296,10 @@ pub enum PresenceTransition {
     Arrived,
     /// The evidence went stale or was released: inferred, as nothing observes anyone leaving.
     Departed,
+    /// Home already when the pond first looked, so nothing meant for an arrival may run.
+    Home,
+    /// The member stopped being watched while home, so nothing meant for a departure may run.
+    Unknown,
 }
 
 impl PresenceTransition {
@@ -304,7 +308,22 @@ impl PresenceTransition {
         match self {
             PresenceTransition::Arrived => "arrived",
             PresenceTransition::Departed => "departed",
+            PresenceTransition::Home => "home",
+            PresenceTransition::Unknown => "unknown",
         }
+    }
+
+    /// Whether the member counts as home from here on.
+    pub fn is_home(self) -> bool {
+        matches!(self, PresenceTransition::Arrived | PresenceTransition::Home)
+    }
+
+    /// Whether somebody came or went, rather than the pond only learning where they are.
+    pub fn is_movement(self) -> bool {
+        matches!(
+            self,
+            PresenceTransition::Arrived | PresenceTransition::Departed
+        )
     }
 }
 
@@ -1738,5 +1757,7 @@ mod presence_tests {
     fn transition_labels_are_stable() {
         assert_eq!(PresenceTransition::Arrived.as_str(), "arrived");
         assert_eq!(PresenceTransition::Departed.as_str(), "departed");
+        assert_eq!(PresenceTransition::Home.as_str(), "home");
+        assert_eq!(PresenceTransition::Unknown.as_str(), "unknown");
     }
 }

@@ -91,6 +91,8 @@ export interface AppState {
   requestedConversation: string | null;
   /** A web watch a notification asked to open; the watches screen takes it once. */
   requestedWatch: string | null;
+  /** Talk was pressed: the voice screen starts recording once, without waiting for the wake word. */
+  requestedRecording: boolean;
 }
 
 export type AppAction =
@@ -141,6 +143,8 @@ export type AppAction =
   | { type: "TAKE_CONVERSATION_REQUEST" }
   | { type: "REQUEST_WATCH"; payload: string }
   | { type: "TAKE_WATCH_REQUEST" }
+  | { type: "REQUEST_RECORDING" }
+  | { type: "TAKE_RECORDING_REQUEST" }
   | { type: "CLEAR_DEBRIEF_CONTEXT" };
 
 let _transcriptIdCounter = 0;
@@ -193,6 +197,7 @@ export function buildInitialState(): AppState {
     debriefContext: null,
     requestedConversation: null,
     requestedWatch: null,
+    requestedRecording: false,
   };
 }
 
@@ -445,6 +450,12 @@ export function reducer(state: AppState, action: AppAction): AppState {
 
     case "TAKE_WATCH_REQUEST":
       return state.requestedWatch === null ? state : { ...state, requestedWatch: null };
+
+    case "REQUEST_RECORDING":
+      return { ...state, requestedRecording: true };
+
+    case "TAKE_RECORDING_REQUEST":
+      return state.requestedRecording ? { ...state, requestedRecording: false } : state;
 
     default:
       return state;

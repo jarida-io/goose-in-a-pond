@@ -361,9 +361,9 @@ fn every_hook_kind_is_labelled_as_a_plain_sentence() {
     assert_eq!(
         label_of(
             "connector",
-            json!({"connector_id": "mail:mail:gmail:jerry", "event": "new_mail", "filter": "Emmanuel"})
+            json!({"connector_id": "mail:mail:gmail:jerry", "event": "new_mail", "filter": "Brian"})
         ),
-        "When a mail from Emmanuel arrives"
+        "When a mail from Brian arrives"
     );
     assert_eq!(
         label_of(
@@ -551,7 +551,7 @@ fn a_place_hook_matches_only_its_owners_arrival_there() {
         "jerry"
     ));
     assert!(!hook.matches(
-        &event(Some("emmanuel"), "place", "p-home", "arrive", json!({})),
+        &event(Some("brian"), "place", "p-home", "arrive", json!({})),
         "jerry"
     ));
     assert!(!hook.matches(
@@ -579,7 +579,7 @@ fn a_household_event_matches_any_members_hook_and_a_named_one_only_theirs() {
         "jerry"
     ));
     assert!(!hook.matches(
-        &event(Some("emmanuel"), "presence", "home", "arrive", json!({})),
+        &event(Some("brian"), "presence", "home", "arrive", json!({})),
         "jerry"
     ));
     let camera = HookSpec::Event {
@@ -613,7 +613,7 @@ fn a_mail_hook_with_a_sender_matches_only_mail_from_them() {
     let hook = HookSpec::Connector {
         connector_id: "mail:mail:gmail:jerry".into(),
         event: "new_mail".into(),
-        filter: Some("emmanuel".into()),
+        filter: Some("brian".into()),
     };
     let mail = |from: &str| {
         event(
@@ -624,7 +624,7 @@ fn a_mail_hook_with_a_sender_matches_only_mail_from_them() {
             json!({"from": from, "subject": "Fielder"}),
         )
     };
-    assert!(hook.matches(&mail("Emmanuel Oyugi <emmanuel@example.com>"), "jerry"));
+    assert!(hook.matches(&mail("Brian Mutai <brian@example.com>"), "jerry"));
     assert!(!hook.matches(&mail("KPLC <bills@kplc.co.ke>"), "jerry"));
 }
 
@@ -934,12 +934,12 @@ fn the_question_turns_the_members_words_to_face_them() {
         "Did you pay the KPLC bill?"
     );
     assert_eq!(
-        question_for("Email Emmanuel the MCP Dev Summit slides"),
-        "Did you email Emmanuel the MCP Dev Summit slides?"
+        question_for("Email Brian the MCP Dev Summit slides"),
+        "Did you email Brian the MCP Dev Summit slides?"
     );
     assert_eq!(
-        question_for("Emmanuel's birthday present"),
-        "Did you get to this: Emmanuel's birthday present?"
+        question_for("Brian's birthday present"),
+        "Did you get to this: Brian's birthday present?"
     );
 }
 
@@ -951,16 +951,20 @@ fn the_bus_raises_presence_cameras_devices_and_boolean_sensors() {
     let raised =
         |e: BusEvent| hook_event_from_bus(&e, now).map(|h| (h.profile_id.clone(), h.key()));
 
-    let presence = BusEvent::Presence(ProfilePresence {
-        profile_id: "jerry".into(),
-        transition: PresenceTransition::Arrived,
-        source: IdentificationSource::PairedDevice,
-        confidence: None,
-        session_id: "s".into(),
-        at: now,
-    });
+    let presence = |transition| {
+        BusEvent::Presence(ProfilePresence {
+            profile_id: "jerry".into(),
+            transition,
+            source: IdentificationSource::PairedDevice,
+            confidence: None,
+            session_id: "s".into(),
+            at: now,
+        })
+    };
+    assert_eq!(raised(presence(PresenceTransition::Home)), None);
+    assert_eq!(raised(presence(PresenceTransition::Unknown)), None);
     assert_eq!(
-        raised(presence),
+        raised(presence(PresenceTransition::Arrived)),
         Some((
             Some("jerry".into()),
             EventKey::new("presence", "home", "arrive")

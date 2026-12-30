@@ -10,8 +10,8 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, SecondsFormat, Utc};
 use pond_adapters_vision::{
-    annotate_jpeg, FrameAnnotation, KnownPerson, LiveCameraRegistry, SupervisorStatus,
-    VisionBusConfig, VisionState, LIVE_FRAME_WINDOW,
+    annotate_jpeg, ear_status, redact_source, FrameAnnotation, KnownPerson, LiveCameraRegistry,
+    SupervisorStatus, VisionBusConfig, VisionState, LIVE_FRAME_WINDOW,
 };
 use pond_core::models::domain::acceleration::{self, onnx_device, OnnxDevice};
 use pond_core::shared::ports::event_bus::BusEvent;
@@ -465,6 +465,47 @@ pub(crate) struct VisionConfigUpdateRequest {
     face_on_motion: Option<bool>,
     #[serde(alias = "vision_event_types")]
     enabled_event_types: Option<Vec<String>>,
+    vision_listen_for_deliveries: Option<bool>,
+    vision_audio_url: Option<String>,
+    vision_extra_cameras: Option<Vec<ExtraCameraUpdate>>,
+}
+
+/// One extra camera as a client sends it back: `GET` hides its password and its audio address, so
+/// what a client could not have seen is kept from the stored one.
+#[derive(Debug, serde::Deserialize)]
+struct ExtraCameraUpdate {
+    id: String,
+    url: String,
+    audio_url: Option<String>,
+    listen_for_deliveries: Option<bool>,
+}
+
+impl ExtraCameraUpdate {
+    fn onto(self, stored: &[vision_policy::CameraSource]) -> vision_policy::CameraSource {
+        let url = self.url.trim();
+        let hidden = |c: &&vision_policy::CameraSource| {
+            let redacted = redact_source(&c.url);
+            redacted != c.url && redacted == url
+        };
+        let same_id = stored.iter().find(|c| c.id == self.id.trim());
+        // By address too, so a renamed camera keeps its password.
+        let secret = same_id
+            .filter(hidden)
+            .or_else(|| stored.iter().find(hidden));
+        let before = same_id.or(secret);
+        vision_policy::CameraSource {
+            url: secret.map_or_else(|| url.to_string(), |c| c.url.clone()),
+            audio_url: self
+                .audio_url
+                .or_else(|| before.map(|c| c.audio_url.clone()))
+                .unwrap_or_default(),
+            listen_for_deliveries: self
+                .listen_for_deliveries
+                .or_else(|| before.map(|c| c.listen_for_deliveries))
+                .unwrap_or_default(),
+            id: self.id,
+        }
+    }
 }
 
 impl VisionConfigUpdateRequest {
@@ -510,6 +551,21 @@ impl VisionConfigUpdateRequest {
             s.vision_event_types = v;
             mark("vision_event_types");
         }
+        if let Some(v) = self.vision_listen_for_deliveries {
+            s.vision_listen_for_deliveries = v;
+            mark("vision_listen_for_deliveries");
+        }
+        if let Some(v) = self.vision_audio_url {
+            s.vision_audio_url = v.trim().to_string();
+            mark("vision_audio_url");
+        }
+        if let Some(v) = self.vision_extra_cameras {
+            s.vision_extra_cameras = v
+                .into_iter()
+                .map(|camera| camera.onto(&s.vision_extra_cameras))
+                .collect();
+            mark("vision_extra_cameras");
+        }
         vision_policy::normalize_settings(s);
         touched
     }
@@ -534,6 +590,22 @@ fn vision_config_json(settings: &Settings) -> Value {
         "vision_face_recognition_enabled": bus.face_detection_enabled,
         "vision_face_on_motion": bus.face_on_motion,
         "vision_event_types": bus.enabled_event_types,
+        "vision_listen_for_deliveries": settings.vision_listen_for_deliveries,
+        // Whether one is set, never the address: an RTSP URL carries the camera's password.
+        "vision_audio_url_set": !settings.vision_audio_url.trim().is_empty(),
+        // Addresses with any password taken out; an audio address only as whether one is set.
+        "vision_extra_cameras": settings
+            .vision_extra_cameras
+            .iter()
+            .map(|c| json!({
+                "id": c.id,
+                "url": redact_source(&c.url),
+                "audio_url_set": !c.audio_url.trim().is_empty(),
+                "listen_for_deliveries": c.listen_for_deliveries,
+                "live": registry().is_live(&c.id),
+            }))
+            .collect::<Vec<_>>(),
+        "ears": ear_status(),
         "min_event_interval_secs": bus.min_event_interval_secs,
         "classifier_confidence_threshold": bus.classifier_confidence_threshold,
         "face_detection_enabled": bus.face_detection_enabled,
@@ -908,6 +980,50 @@ mod tests {
         e.snapshot_path = Some("x.jpg".into());
         e.id = None;
         assert!(camera_event_json(&e)["snapshot_url"].is_null());
+    }
+
+    #[test]
+    fn a_camera_list_sent_back_keeps_the_addresses_the_client_never_saw() {
+        let camera = |id: &str, url: &str| vision_policy::CameraSource {
+            id: id.into(),
+            url: url.into(),
+            audio_url: format!("{url}/audio"),
+            listen_for_deliveries: false,
+        };
+        let mut s = Settings {
+            vision_extra_cameras: vec![
+                camera("gate", "rtsp://admin:one@10.0.0.5/s1"),
+                camera("yard", "rtsp://admin:two@10.0.0.6/s1"),
+                camera("shed", "/dev/video2"),
+            ],
+            ..Settings::default()
+        };
+        let before = s.vision_extra_cameras.clone();
+        let mut shown = vision_config_json(&s)["vision_extra_cameras"].clone();
+        assert!(!shown.to_string().contains("two"));
+        shown[0]["listen_for_deliveries"] = json!(true);
+        shown[1]["id"] = json!("garden");
+        let save = |s: &mut Settings, list: &Value| {
+            let req: VisionConfigUpdateRequest =
+                serde_json::from_value(json!({ "vision_extra_cameras": list })).unwrap();
+            req.apply(s);
+        };
+        save(&mut s, &shown);
+        let mut wanted = before;
+        wanted[0].listen_for_deliveries = true;
+        wanted[1].id = "garden".into();
+        assert_eq!(s.vision_extra_cameras, wanted);
+
+        save(
+            &mut s,
+            &json!([{ "id": "gate", "url": "rtsp://admin:new@10.0.0.9/s1", "audio_url": "" }]),
+        );
+        assert_eq!(s.vision_extra_cameras.len(), 1);
+        assert_eq!(
+            s.vision_extra_cameras[0].url,
+            "rtsp://admin:new@10.0.0.9/s1"
+        );
+        assert_eq!(s.vision_extra_cameras[0].audio_url, "");
     }
 
     #[test]

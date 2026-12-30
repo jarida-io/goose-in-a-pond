@@ -11,8 +11,9 @@
 # Prefer giap.sh: it refuses to add a second systemd unit when one already
 # exists at either scope (this script writes a SYSTEM unit; a hand-configured
 # Jetson runs a USER unit of the same name, and two means two servers each
-# loading its own model), warns when Node is too old to build the web UI, and
-# stops a running service before a Jetson release link so the linker is not
+# loading its own model), warns when Node is too old to build the web UI,
+# offers the Go the remote-access helper needs before the long build, and stops
+# a running service before a Jetson release link so the linker is not
 # OOM-killed.
 #
 # Modes (auto-detected if not specified):
@@ -54,6 +55,7 @@ REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 source "${SCRIPT_DIR}/lib/install-common.sh"
 source "${SCRIPT_DIR}/lib/install-deps.sh"
 source "${SCRIPT_DIR}/lib/install-build.sh"
+source "${SCRIPT_DIR}/lib/go-setup.sh"
 source "${SCRIPT_DIR}/lib/release-build.sh"
 source "${SCRIPT_DIR}/lib/install-models.sh"
 source "${SCRIPT_DIR}/lib/pond-health.sh"

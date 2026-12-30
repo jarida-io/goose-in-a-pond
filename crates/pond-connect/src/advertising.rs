@@ -7,14 +7,17 @@
 
 use std::sync::Arc;
 
-use pond_core::network::services::advertising::ADVERTISING_CHECK_INTERVAL;
+use pond_core::network::services::advertising::{should_advertise, ADVERTISING_CHECK_INTERVAL};
 use pond_core::network::services::setup_claim::SetupClaimService;
 use pond_core::security::ports::handshake::Handshake;
 use pond_core::user_data::ports::settings::SettingsRepository;
 
-use crate::ble::{Advertisement, BlePeripheral};
+use crate::ble::{Advertisement, BlePeripheral, ShownName};
 use crate::interfaces::NetworkProbe;
 use crate::setup_channel::SetupChannel;
+
+/// Told at each check whether the pond waits for setup: a set-up pond advertises too.
+pub type SetupWatcher = Arc<dyn Fn(bool) + Send + Sync>;
 
 /// What one check saw and decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +38,8 @@ pub struct AdvertisingController {
     /// stay findable for a phone that wants to ask.
     pairing: Option<Arc<dyn Handshake>>,
     advertisement: Advertisement,
+    /// The name it advertises under, for the status route.
+    shown_name: ShownName,
     /// Before the first successful read the radio stays quiet: a household that switched it off
     /// must never see it advertise because the database was busy at startup.
     enabled: bool,
@@ -42,6 +47,7 @@ pub struct AdvertisingController {
     applied: Option<bool>,
     last_error: Option<String>,
     started: Option<Result<(), ()>>,
+    setup_watcher: Option<SetupWatcher>,
 }
 
 impl AdvertisingController {
@@ -52,10 +58,10 @@ impl AdvertisingController {
         settings: Arc<dyn SettingsRepository>,
         network: Arc<dyn NetworkProbe>,
     ) -> Self {
-        let advertisement = Advertisement {
-            pond_id: channel.config().discriminator,
-        };
+        let advertisement = Advertisement::card(channel.config().discriminator);
+        let shown_name = ShownName::new(std::sync::RwLock::new(advertisement.local_name()));
         Self {
+            shown_name,
             peripheral,
             channel,
             claims,
@@ -67,7 +73,20 @@ impl AdvertisingController {
             applied: None,
             last_error: None,
             started: None,
+            setup_watcher: None,
         }
+    }
+
+    pub fn with_setup_watcher(mut self, watcher: Option<SetupWatcher>) -> Self {
+        self.setup_watcher = watcher;
+        self
+    }
+
+    /// Share the name it advertises under with whoever reports it (`SetupRadioStatus`).
+    pub fn with_shown_name(mut self, shown_name: ShownName) -> Self {
+        *shown_name.write().unwrap_or_else(|e| e.into_inner()) = self.advertisement.local_name();
+        self.shown_name = shown_name;
+        self
     }
 
     /// Keep a claimed, online pond findable while its pairing lock holds.
@@ -89,7 +108,18 @@ impl AdvertisingController {
     /// One check, applied to the peripheral only when the decision changed or the last one failed.
     pub async fn check(&mut self) -> Decision {
         match self.settings.get().await {
-            Ok(settings) => self.enabled = settings.ble_setup_enabled,
+            Ok(settings) => {
+                self.enabled = settings.ble_setup_enabled;
+                // Renamed in Settings: advertise, and answer pairing, under the new name.
+                let name = Some(settings.home_name.trim().to_string()).filter(|n| !n.is_empty());
+                if name != self.advertisement.name {
+                    tracing::info!(kind = "bluetooth_name_changed", name = ?name, "the pond's Bluetooth name follows its household name");
+                    self.advertisement.name = name;
+                    self.applied = None;
+                }
+                *self.shown_name.write().unwrap_or_else(|e| e.into_inner()) =
+                    self.advertisement.local_name();
+            }
             Err(error) => {
                 tracing::warn!(%error, "settings unreadable; the setup channel keeps its last state")
             }
@@ -117,6 +147,10 @@ impl AdvertisingController {
         if self.started == Some(Ok(())) && self.applied != Some(advertise) {
             self.apply(decision).await;
         }
+        // Not told while the peripheral refuses: that is neither waiting nor finished.
+        if let (Some(watcher), Some(on_air)) = (&self.setup_watcher, self.applied) {
+            watcher(on_air && should_advertise(claimed, has_usable_network));
+        }
         decision
     }
 
@@ -142,7 +176,7 @@ impl AdvertisingController {
     }
 
     async fn apply(&mut self, decision: Decision) {
-        let wanted = decision.advertise.then_some(self.advertisement);
+        let wanted = decision.advertise.then(|| self.advertisement.clone());
         match self.peripheral.advertise(wanted).await {
             Ok(()) => {
                 self.applied = Some(decision.advertise);
@@ -208,7 +242,7 @@ mod tests {
             self.calls
                 .lock()
                 .unwrap()
-                .push(advertisement.map(Advertisement::local_name));
+                .push(advertisement.map(|a| a.local_name()));
             if self.failing.load(Ordering::SeqCst) {
                 return Err(BleError::Unavailable("Bluetooth is off".into()));
             }
@@ -323,6 +357,31 @@ mod tests {
                 },
             )
         }
+    }
+
+    #[tokio::test]
+    async fn the_watcher_hears_waiting_only_until_the_pond_is_set_up() {
+        let mut rig = rig();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let log = heard.clone();
+        rig.controller = rig
+            .controller
+            .with_setup_watcher(Some(Arc::new(move |waiting| {
+                log.lock().unwrap().push(waiting)
+            })));
+
+        rig.peripheral.failing.store(true, Ordering::SeqCst);
+        rig.controller.check().await;
+        assert!(heard.lock().unwrap().is_empty(), "not on the air yet");
+
+        rig.peripheral.failing.store(false, Ordering::SeqCst);
+        rig.controller.check().await;
+        rig.network.0.store(true, Ordering::SeqCst);
+        rig.store.set_claimed_at(Some(chrono::Utc::now()));
+        assert!(rig.controller.check().await.advertise);
+        rig.network.0.store(false, Ordering::SeqCst);
+        rig.controller.check().await;
+        assert_eq!(*heard.lock().unwrap(), [true, false, true]);
     }
 
     #[tokio::test]

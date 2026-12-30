@@ -1790,8 +1790,16 @@ export interface SessionMessage {
   transient?: boolean;
   /** Training-feedback vote: true keeps it as training data, false excludes it, null = no vote. */
   liked?: boolean | null;
+  /** The one-line correction a member gave this reply. */
+  correction?: ReplyCorrection;
   /** Where the message came from, what it set up, or an offer it makes. */
   note?: MessageNote;
+}
+
+/** A correction of a reply, and the lesson Goose kept from it; `lesson` is absent once it is gone, or if Goose already knew it. */
+export interface ReplyCorrection {
+  text: string;
+  lesson?: { id: string; text: string };
 }
 
 // ── HuggingFace / Model Download ──────────────────────────────
@@ -2824,3 +2832,28 @@ export interface Intention {
   created_at: string;
   settled_at: string | null;
 }
+
+/** A household member a dashboard may be linked to. */
+export interface LinkableMember {
+  id: string;
+  name: string;
+}
+
+/** `GET /api/v1/devices/self/link`: whose this dashboard is, and any link it waits on. */
+export interface DashboardLink {
+  device_id: string;
+  name: string;
+  device_type: string;
+  linked_to: { id: string; name: string | null } | null;
+  pending: { request_id: string; profile_id: string; name: string | null; expires_at: string } | null;
+  /** Offered only while the dashboard is nobody's; guests never are. */
+  members: LinkableMember[];
+}
+
+/** `POST /api/v1/devices/self/link`. `delivered` false: none of that member's phones was told. */
+export interface DashboardLinkRequested {
+  request_id: string;
+  expires_at: string;
+  delivered: boolean;
+}
+

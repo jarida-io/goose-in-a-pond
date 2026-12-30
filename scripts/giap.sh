@@ -20,15 +20,17 @@
 #   bash scripts/giap.sh litert status       # the LiteRT-LM library (.litertlm models): recorded packages, verified
 #   bash scripts/giap.sh litert build [macos-arm64|linux-arm64] [--distdir DIR]   # build, package, verify, record
 #   bash scripts/giap.sh litert import DIR  # take in a package built on another host (the Jetson)
-#   bash scripts/giap.sh onnxruntime status  # Jetson: the GPU ONNX Runtime (vision and faces on TensorRT), verified
+#   bash scripts/giap.sh onnxruntime status  # Jetson: the GPU ONNX Runtime (long speech; TensorRT), verified
+#   bash scripts/giap.sh onnxruntime install # Jetson: download NVIDIA's package, check and install it (a minute)
 #   bash scripts/giap.sh onnxruntime build   # Jetson: build it from source in the background (hours), install, build engines
 #   bash scripts/giap.sh kv [status|q8|q8,q4|q4|f16|bf16|auto|K,V]  # inspect or switch KV cache quantization (POND_KV_TYPE)
 #   bash scripts/giap.sh ctx [status|8k|16k|24k|32k|48k|64k|auto|N] # inspect or configure context window n_ctx (POND_CONTEXT_SIZE)
 #   bash scripts/giap.sh swap [status|setup|N]       # Linux: inspect or configure total swap to ~6 GB target
 #   bash scripts/giap.sh models pairings         # regenerate the vision pairing table from Hugging Face
 #   bash scripts/giap.sh models pairings --check # only compare it (exit 1 if the committed table is stale)
-#   bash scripts/giap.sh wifi-grant [remove|status]  # Linux: let the pond's user join Wi-Fi from the BLE setup channel (sudo)
+#   bash scripts/giap.sh wifi-grant [remove|status]  # Linux: let the pond's user join Wi-Fi from the setup channel, and have Bluetooth listen for a phone's call (sudo)
 #   bash scripts/giap.sh time-sync [remove|status]  # Linux: named time servers before the NTP pool, so the clock is right soon after a boot (sudo)
+#   bash scripts/giap.sh radios [status|XX]      # Linux: Bluetooth audio (phones play through the pond, the pond through speakers) and the Wi-Fi country, XX or from the timezone (sudo)
 #   bash scripts/giap.sh data-encrypt [finish|unlock|undo|status]  # Linux: the pond's private data in a LUKS2 volume opened by the TPM, the admin card its recovery key (sudo)
 #   bash scripts/giap.sh admin-card [show|rotate]  # My Pond's admin card: make it and seal a recovery copy (sudo), print it again, or replace it
 #   bash scripts/giap.sh test-pond [on|off|status]  # mark this pond as a Jarida test Pond, whose debug switch shows household content in the logs, or a home Pond again
@@ -89,6 +91,8 @@ source "$HERE/lib/admin-card.sh"
 source "$HERE/lib/connect-setup.sh"
 # shellcheck source=lib/time-sync.sh
 source "$HERE/lib/time-sync.sh"
+# shellcheck source=lib/radio-setup.sh
+source "$HERE/lib/radio-setup.sh"
 # shellcheck source=lib/data-volume.sh
 source "$HERE/lib/data-volume.sh"
 # shellcheck source=lib/remote-access.sh
@@ -375,7 +379,7 @@ detect_runtime() {
   # claims, so never guess.
   D_PORT=""
   [ -f "$D_DATA_DIR/.runtime_api_port" ] && D_PORT="$(cat "$D_DATA_DIR/.runtime_api_port" 2>/dev/null | tr -d ' \n')"
-  D_PROCS="$(pgrep -f '[p]ond-server' 2>/dev/null | wc -l | tr -d ' ')"
+  D_PROCS="$(pond_server_pids | wc -w | tr -d ' ')"
   D_HEALTH="unknown"
   if [ -n "$D_PORT" ] && command -v curl >/dev/null 2>&1; then
     if curl -sf -m 2 -o /dev/null "http://127.0.0.1:$D_PORT/api/v1/health" 2>/dev/null; then D_HEALTH="200"
@@ -471,7 +475,7 @@ detect_onnxruntime() {
 ortgpu_state_text() {
   case "$D_ORTGPU" in
     present)       printf 'GPU %s' "$D_ORTGPU_TAG" ;;
-    other-version) printf 'GPU %s installed, the pin is %s (CPU in use)' "$D_ORTGPU_TAG" "$ORTGPU_VERSION" ;;
+    other-version) printf 'GPU %s installed, the pins are %s and %s (CPU in use)' "$D_ORTGPU_TAG" "$ORTGPU_VERSION" "$ORTGPU_PKG_VERSION" ;;
     *)             printf 'CPU only' ;;
   esac
   [ "$D_ORTGPU_BUILD" != running ] || printf ' · GPU build running%s' "$( [ -n "$(ortgpu_progress)" ] && printf ' (%s)' "$(ortgpu_progress)")"
@@ -1028,11 +1032,21 @@ doctor() {
   # 18. Speculative decoding (MTP) since the chat model last loaded, from the turns' own reports.
   doctor_mtp
 
-  # 19. KV snapshots: what a cold turn after a restart can reuse. Information only.
+  # 19. The prompt cache: how today's conversation turns began, and what a cold turn after a
+  # restart can reuse from KV snapshots.
   doctor_kv
 
-  # 20. Swap memory configuration: verify Linux swap is around the ~6 GB target.
+  # 20. Picture support on the Jetson: parcel checks and pictures in chat need it.
+  doctor_picture_support
+
+  # 21. Swap memory configuration: verify Linux swap is around the ~6 GB target.
   doctor_swap
+
+  # 21. Radios: Bluetooth audio and the Wi-Fi country. Warnings, each with its fix.
+  if [ "$D_OS" = "linux" ]; then
+    radio_doctor
+    DOC_WARN=$((DOC_WARN + RADIO_DOCTOR_WARN)); DOC_UNK=$((DOC_UNK + RADIO_DOCTOR_UNK))
+  fi
 
   printf '\n  %sVerdict: %s FAIL · %s WARN · %s UNKNOWN%s\n' \
     "$C_B" "$DOC_FAIL" "$DOC_WARN" "$DOC_UNK" "$C_RST"
@@ -1094,17 +1108,20 @@ doctor_onnxruntime() {
   [ "$D_IS_JETSON" = true ] || return 0
   case "$D_ORTGPU" in
     present)
-      if ! ortgpu_report_dir "GPU ONNX Runtime installed" "$D_ORTGPU_DIR"; then
-        note "fix: bash scripts/giap.sh onnxruntime build   (packages and checks it again)"
+      if ! ortgpu_report_dir "GPU ONNX Runtime installed ($ORTGPU_STATE_FROM)" "$D_ORTGPU_DIR"; then
+        note "fix: bash scripts/giap.sh onnxruntime install   (downloads and checks it again)"
         DOC_FAIL=$((DOC_FAIL+1))
+      else
+        doctor_onnxruntime_loaded
       fi ;;
     other-version)
-      warn "the GPU ONNX Runtime installed is $D_ORTGPU_TAG; this checkout loads only $ORTGPU_VERSION, so vision and faces run on the CPU"
-      note "fix: bash scripts/giap.sh onnxruntime build"
+      warn "the GPU ONNX Runtime installed is $D_ORTGPU_TAG; this checkout loads only $ORTGPU_VERSION or $ORTGPU_PKG_VERSION, so ONNX models run on the CPU"
+      note "fix: bash scripts/giap.sh onnxruntime install"
       DOC_WARN=$((DOC_WARN+1)) ;;
     *)
-      info "vision and face models run on the CPU: no GPU ONNX Runtime installed"
-      note "build it: bash scripts/giap.sh onnxruntime build   (hours, in the background; the pond stops while it needs the memory)" ;;
+      warn "no GPU ONNX Runtime installed: long speech runs on the CPU"
+      note "fix: bash scripts/giap.sh onnxruntime install   (NVIDIA's package, about a minute)"
+      DOC_WARN=$((DOC_WARN+1)) ;;
   esac
   if [ -z "$(ortgpu_running_pid)" ] && [ -f "$(ortgpu_stopped_file)" ]; then
     warn "a GPU ONNX Runtime build stopped the pond and did not start it again"
@@ -1113,6 +1130,26 @@ doctor_onnxruntime() {
     DOC_WARN=$((DOC_WARN+1))
   fi
   return 0
+}
+
+# Which ONNX Runtime the running pond mapped: an install it has not loaded since does nothing.
+doctor_onnxruntime_loaded() {
+  local pid mapped
+  pid="$(_ortgpu_svc show -p MainPID --value "$ORTGPU_SERVICE" 2>/dev/null)"
+  case "$pid" in ''|0|*[!0-9]*) return 0 ;; esac
+  [ -r "/proc/$pid/maps" ] || return 0
+  mapped="$(awk '$6 ~ /libonnxruntime\.so/ { print $6; exit }' "/proc/$pid/maps")"
+  # The file, not its name: on the encrypted data volume the kernel names it by another path.
+  if [ -z "$mapped" ]; then
+    info "the running pond has not loaded an ONNX Runtime yet"
+  elif [ "$mapped" -ef "$D_ORTGPU_DIR/${mapped##*/}" ]; then
+    ok "the running pond uses it"
+  else
+    warn "the running pond loaded $mapped, not the GPU runtime; it changes on the next start"
+    if [ "$D_SVC_SCOPE" = system ]; then note "fix: sudo systemctl restart $ORTGPU_SERVICE"
+    else note "fix: systemctl --user restart $ORTGPU_SERVICE"; fi
+    DOC_WARN=$((DOC_WARN+1))
+  fi
 }
 
 doctor_nvmap() {
@@ -1194,6 +1231,16 @@ doctor_mtp() {
 
 doctor_kv() {
   case "$(sqlite_setting chat_provider)" in local|gguf) ;; *) return 0 ;; esac
+  # Three turns is the least that says anything; under half cold is the cache doing its job.
+  pond_turn_cache_state "$(log_file_today)"
+  if [ "$POND_TURNS" -ge 3 ] && [ $((POND_TURNS_COLD * 2)) -gt "$POND_TURNS" ]; then
+    warn "prompt cache: $POND_TURNS_COLD of $POND_TURNS conversation turns today began cold (under a quarter of the prompt reused), ${POND_TURNS_COLD_TTFT_S}s to the first word on average"
+    note "a cold turn reads the whole conversation again; the reasons: grep -a 'rewind_refused' $(log_file_today)"
+    DOC_WARN=$((DOC_WARN+1))
+  elif [ "$POND_TURNS" -gt 0 ]; then
+    ok "prompt cache: $((POND_TURNS - POND_TURNS_COLD)) of $POND_TURNS conversation turns today began from the cache"
+    [ "$POND_TURNS_COLD" -eq 0 ] || note "$POND_TURNS_COLD began cold, ${POND_TURNS_COLD_TTFT_S}s to the first word on average"
+  fi
   pond_kv_state "$(log_file_today)"
   if [ "$POND_KV_SEEN" != true ]; then
     info "KV snapshots: none saved or loaded in today's log yet"
@@ -1203,6 +1250,29 @@ doctor_kv() {
   [ -z "$POND_KV_REASON" ] || note "most often not written because: $POND_KV_REASON"
   if [ "$POND_KV_SAVED" -gt 0 ] && [ "$POND_KV_LOADED" -eq 0 ]; then
     note "none loaded yet: one pays off on the first turn after a restart that keeps the same model and prompt"
+  fi
+  return 0
+}
+
+# On a budgeted device the picture encoder is used only while picture_support_download_enabled is
+# on, whatever is on disk. With cameras watching and it off, every parcel goes unchecked.
+doctor_picture_support() {
+  [ "$D_IS_JETSON" = true ] || return 0
+  local pictures vision cameras unchecked log
+  pictures="$(sqlite_setting picture_support_download_enabled)"
+  vision="$(sqlite_setting vision_enabled)"
+  cameras="$(sqlite_setting cameras_enabled)"
+  [ -n "$pictures" ] || return 0
+  log="$(log_file_today)"
+  unchecked="$( { [ -f "$log" ] && grep -ac 'reason=the chosen model reads no pictures' "$log"; } 2>/dev/null || true)"
+  if [ "$pictures" = true ]; then
+    ok "picture support on: parcel checks and pictures in chat can use the encoder"
+  elif [ "$vision" = true ] && [ "$cameras" != false ]; then
+    warn "picture support is off while cameras watch: parcels are announced without a picture check${unchecked:+ ($unchecked unchecked today)}"
+    note "fix: Settings > Let the model see pictures (picture_support_download_enabled), then restart the pond"
+    DOC_WARN=$((DOC_WARN+1))
+  else
+    info "picture support is off: the chat model does not load its picture encoder"
   fi
   return 0
 }
@@ -1291,6 +1361,15 @@ action_install() {
     fi
   fi
 
+  # install.sh builds the remote-access helper last, so a missing Go is offered before the long build.
+  if ! go_use_repo >/dev/null 2>&1; then
+    if go_ensure && go_use_repo >/dev/null 2>&1; then
+      detect_toolchain
+    elif [ "$DRY_RUN" != true ]; then
+      note "install.sh will skip the remote-access helper: remote access stays off until bash scripts/giap.sh go and a rebuild"
+    fi
+  fi
+
   # Guardrail 3: a Jetson release build with a model resident gets its linker
   # OOM-killed.
   if [ "$D_IS_JETSON" = true ] && [ "$D_SVC_ACTIVE" = "active" ]; then
@@ -1326,11 +1405,22 @@ action_install() {
   run_sh "bash scripts/install.sh$args"
   local rc=$?
 
+  # The GPU ONNX Runtime comes with the install on a Jetson, before the pond starts and loads one.
+  if [ $rc -eq 0 ] && [ "$D_IS_JETSON" = true ]; then
+    head1 "GPU ONNX Runtime"
+    ortgpu_pkg_install || warn "the GPU ONNX Runtime was not installed; long speech stays on the CPU (retry: bash scripts/giap.sh onnxruntime install)"
+  fi
+
   BUILD_STARTED_SVC=false
   if [ "${RESTART_SVC_AFTER:-false}" = true ]; then
     svc_ctl start; RESTART_SVC_AFTER=false; BUILD_STARTED_SVC=true
   fi
   detect_all
+  # Bluetooth audio and the Wi-Fi country, so speakers, phones and Wi-Fi scans work without a
+  # second step. A failure here is reported and leaves the install's own result alone.
+  if [ $rc -eq 0 ] && [ "$D_OS" = "linux" ]; then
+    action_radios || warn "radio setup did not finish; run: bash scripts/giap.sh radios"
+  fi
   if [ $rc -eq 0 ]; then
     ok "install finished — run the doctor (menu 1) to confirm the result"
   else
@@ -1353,7 +1443,11 @@ action_wifi_grant() { # $1 = "" | remove | status
     return 1
   fi
   case "${1:-}" in
-    ""|grant) connect_grant_install "$user" ;;
+    ""|grant)
+      local rc=0
+      connect_grant_install "$user" || rc=1
+      connect_page_scan_install || rc=1
+      return "$rc" ;;
     remove)   connect_grant_remove ;;
     status)   connect_doctor "$user" ;;
     *)        bad "unknown wifi-grant action: $1 (grant, remove or status)"; return 2 ;;
@@ -1377,6 +1471,25 @@ action_data_encrypt() { # $1 = "" | finish | unlock | undo | status
     status) dv_doctor "$D_DATA_DIR" ;;
     *)      bad "unknown data-encrypt action: $1 (finish, unlock, undo or status)"; return 2 ;;
   esac
+}
+
+# `giap.sh radios [status|XX]`: Bluetooth audio and the Wi-Fi country (scripts/lib/radio-setup.sh).
+# Asking for it is the consent; sudo asks for the password, and --dry-run prints every change.
+action_radios() { # $1 = "" | status | a two-letter country
+  head1 "Bluetooth audio and Wi-Fi country"
+  if [ "$D_OS" != "linux" ]; then
+    info "only a Linux pond needs it: macOS sets up its own radios"
+    return 0
+  fi
+  case "${1:-}" in
+    status) radio_doctor; return 0 ;;
+    ""|[A-Z][A-Z]) ;;
+    *) bad "unknown radios action: $1 (status, or a two-letter country such as KE)"; return 2 ;;
+  esac
+  local rc=0
+  radio_install_bluetooth || rc=1
+  radio_install_wifi_country "${1:-}" || rc=1
+  return "$rc"
 }
 
 # `giap.sh time-sync [remove|status]`, and menu item 19: the time servers systemd-timesyncd asks.
@@ -1469,7 +1582,7 @@ action_build_server() {
       note_stop_intent update
       svc_ctl stop && RESTART_SVC_AFTER=true
     fi
-    info "This is the slow one — roughly 35 minutes from clean on an Orin Nano."
+    info "This is the slow one — about 50 minutes from clean on an Orin Nano."
   fi
   # The linker writes an 800 MB binary at the very end; on a full disk it dies with "signal 7 [Bus
   # error]", which reads like a toolchain fault, after the half hour the build took to get there.
@@ -1567,8 +1680,13 @@ action_onnxruntime() {
   local sub="${1:-status}" rc
   case "$sub" in
     status)
-      head1 "ONNX Runtime for the GPU  (vision and face models on TensorRT, Jetson only)"
+      head1 "ONNX Runtime for the GPU  (TensorRT and CUDA, Jetson only)"
       ortgpu_status "$D_DATA_DIR" ;;
+    install)
+      head1 "Install NVIDIA's ONNX Runtime $ORTGPU_PKG_VERSION with TensorRT and CUDA"
+      ortgpu_pkg_install; rc=$?
+      detect_onnxruntime
+      return $rc ;;
     build)
       head1 "Build ONNX Runtime $ORTGPU_VERSION with TensorRT and CUDA"
       info "from source on this board, as onnxruntime.ai documents for a Jetson; several hours"
@@ -1578,7 +1696,7 @@ action_onnxruntime() {
       return $rc ;;
     *)
       bad "unknown: onnxruntime $sub"
-      note "usage: giap.sh onnxruntime status | giap.sh onnxruntime build"
+      note "usage: giap.sh onnxruntime status | install | build"
       return 2 ;;
   esac
 }
@@ -2273,12 +2391,18 @@ action_reclaim_disk() {
   run rm -rf target/debug
   detect_resources; detect_binaries
   ok "reclaimed — ${D_DISK_FREE} GiB free"
-  note "target/release is never touched here: deleting it costs a full rebuild (~35 min on an Orin)"
+  note "target/release is never touched here: deleting it costs a full rebuild (about 50 minutes on an Orin)"
+}
+
+# The processes that are pond-server itself, by process name: `pgrep -f` would also match a running
+# build of it or an SSH shell that names it, and "stop stray processes" would offer to kill those.
+pond_server_pids() {
+  pgrep -x pond-server 2>/dev/null | tr '\n' ' '
 }
 
 action_kill_strays() {
   head1 "Stop stray processes"
-  local pids; pids="$(pgrep -f '[p]ond-server' 2>/dev/null | tr '\n' ' ')"
+  local pids; pids="$(pond_server_pids)"
   local dpids; dpids="$(pgrep -f '[G]oose In A Pond.app/Contents/MacOS' 2>/dev/null | tr '\n' ' ')"
   info "pond-server: ${pids:-none}"
   info "desktop app: ${dpids:-none}"
@@ -2384,6 +2508,10 @@ action_update() {
       fi
     fi
   fi
+  if [ "$D_OS" = "linux" ] && [ -n "$(connect_bt_adapter)" ] && [ "$(connect_page_scan_state)" = absent ]; then
+    info "Bluetooth rarely listens for a phone's call, so a phone may fail to reach this pond when Wi-Fi is down (sudo)"
+    if confirm "Have it listen more often?"; then connect_page_scan_install; fi
+  fi
   if [ "$D_OS" = "linux" ] && timesync_uses_timesyncd && [ "$(timesync_dropin_state)" != present ]; then
     info "after a power cut this pond's clock waits on the public NTP pool; named time servers answer sooner (sudo)"
     if confirm "Set them now?"; then timesync_install; fi
@@ -2410,7 +2538,7 @@ action_deploy() {
     confirm "Deploy anyway?" || return 1
   fi
   info "deploy.sh hard-resets the device to origin/$D_BRANCH, discarding device-side changes."
-  info "Expect roughly 35 minutes for a full CUDA build."
+  info "Expect about 50 minutes for a full CUDA build."
   confirm "Run scripts/jetson.sh deploy?" || return 1
   run bash scripts/jetson.sh deploy
 }
@@ -2589,7 +2717,7 @@ show_menu() {
   say "  12) Build pond-server (release binary for this host)"
   say "  13) Build both (UI then server)"
   say "  15) LiteRT-LM library — status and building (.litertlm models)"
-  [ "$D_IS_JETSON" = true ] && say "  18) ONNX Runtime GPU — status and building (TensorRT)"
+  [ "$D_IS_JETSON" = true ] && say "  18) ONNX Runtime GPU — status and install (TensorRT)"
   say "  30) KV cache quantization — status and switching (q8_0, q8_0/q4_0, q4_0, f16)"
   say "  28) Context window (n_ctx) — status and sizing (8k, 16k, 32k, 48k, 64k, auto)"
   [ "$D_OS" = "linux" ] && say "  29) Swap memory — status and setup (~6 GB target)"
@@ -2603,6 +2731,7 @@ show_menu() {
   [ "$D_OS" = "linux" ] && say "  16) Wi-Fi BLE setup grant (NetworkManager polkit rule)"
   [ "$D_OS" = "linux" ] && say "  19) Clock after a power cut — named time servers for timesyncd (sudo)"
   say "  27) Admin card — view status, seal or rotate (My Pond)"
+  say "  33) Bluetooth audio and Wi-Fi country (sudo)"
   say ""
   say "  ${C_B}Desktop client${C_RST}"
   say "  31) Build the desktop app (macOS only)"
@@ -2637,7 +2766,7 @@ menu_loop() {
       15) action_litert_menu; pause ;;
       16) action_wifi_grant; pause ;;
       17) action_update; pause ;;
-      18) action_onnxruntime status; [ -t 0 ] && confirm "Build it now in the background?" && action_onnxruntime build; pause ;;
+      18) action_onnxruntime status; [ "$D_ORTGPU" = present ] || { [ -t 0 ] && confirm "Download and install NVIDIA's package now?" && action_onnxruntime install; }; pause ;;
       19) action_time_sync; pause ;;
       28) action_ctx_menu; pause ;;
       29) [ "$D_OS" = "linux" ] && action_swap status; pause ;;
@@ -2650,6 +2779,7 @@ menu_loop() {
       25) action_serve_foreground; pause ;;
       26) if [ "$(agamemnon_unit_user)" = "$AGAMEMNON" ]; then action_service_account undo; else action_service_account; fi; pause ;;
       27) action_admin_card; pause ;;
+      33) action_radios; pause ;;
       31) action_build_desktop; pause ;;
       32) action_launch_gui; pause ;;
       40) action_logs; pause ;;
@@ -2672,7 +2802,7 @@ usage() {
 
 # ── entry ────────────────────────────────────────────────────────────────────
 # The first word is the command; only `litert` (a subcommand and a platform), `models`,
-# `onnxruntime`, `wifi-grant`, `time-sync`, `data-encrypt`, `admin-card`, `test-pond`,
+# `onnxruntime`, `wifi-grant`, `time-sync`, `radios`, `data-encrypt`, `admin-card`, `test-pond`,
 # `service-account` (a subcommand), `reliability` (a number of days) and `console` (a host) take
 # more.
 CMD=""; CMD_SUB=""; CMD_ARG=""; CONSOLE_ONCE=""
@@ -2699,7 +2829,7 @@ while [ $# -gt 0 ]; do
 done
 case "$CMD" in
   litert|kv|swap) ;;
-  ctx|context|n_ctx|models|wifi-grant|time-sync|data-encrypt|onnxruntime|console|admin-card|test-pond|service-account|reliability) if [ -n "$CMD_ARG" ]; then bad "unexpected argument: $CMD_ARG"; usage; exit 2; fi ;;
+  ctx|context|n_ctx|models|wifi-grant|time-sync|radios|data-encrypt|onnxruntime|console|admin-card|test-pond|service-account|reliability) if [ -n "$CMD_ARG" ]; then bad "unexpected argument: $CMD_ARG"; usage; exit 2; fi ;;
   *)      if [ -n "$CMD_SUB" ]; then bad "'$CMD' takes no arguments (got: $CMD_SUB)"; exit 2; fi ;;
 esac
 
@@ -2735,6 +2865,7 @@ case "$CMD" in
   models)    action_models "$CMD_SUB" ;;
   wifi-grant) action_wifi_grant "$CMD_SUB" ;;
   time-sync) action_time_sync "$CMD_SUB" ;;
+  radios)    action_radios "$CMD_SUB" ;;
   data-encrypt) action_data_encrypt "$CMD_SUB" ;;
   admin-card) action_admin_card "$CMD_SUB" ;;
   test-pond) action_test_pond "$CMD_SUB" ;;

@@ -28,7 +28,7 @@ the hardware in every row.
 | [PAI-5 Reasoning and thinking](./05-reasoning-and-thinking.md) | 7: P1-P4, P6-P8 | 1: P5 (the observed reserve is computed every turn, but since 2026-09-11 it reaches only `plan_replay`) | None | VERIFIED on the Orin 2026-08-12 (pai-bench PAI-5); P6's reload replay fix verified on the Mac only (2026-09-24) | Run P6's replay (`persist_thinking` on, reload a conversation) on the Orin |
 | [PAI-6 Multi-agent orchestration](./06-multi-agent-orchestration.md) | 15: P1-P3, P5-P11, P14-P17, P19, plus the Voice agent (section 9.6, 2026-11-02: one shipped agent for every spoken turn, edited at `/agents/voice`; with Voice Match its turn carries the recognised speaker's scope and context) | 2: P4 (the device hold is live; the `context_fraction` history shrink reaches only `plan_replay` since 2026-09-11); P12 (owners are notified and the chat shows a task; the approval path is not built) | P13 open (a task longer than any window); P18 deferred (A2A) | VERIFIED on the Orin 2026-10-28: a four-step long task ran end to end and every agent's prefill compiled into its own snapshot. PARTIALLY VERIFIED 2026-08-12: `delegate` is offered and a 2B declines to call it The Voice agent is NOT VERIFIED on the Orin: its tests ran on the Mac 2026-11-02, and its boot compile and a first voice turn on its snapshot have not run on the device. | Deploy the Voice agent and read its boot compile (`kind="prefix_prewarm"` with `voice_mode=true`, then `voice_prefill_compiled`) and the first voice turn's `engine_prefill_ms` on the Orin; run a long task longer than any window there (P13), then build the approval path (P12) |
 | [PAI-7 Proactive intelligence](./07-proactive-intelligence.md) | 7: P1-P7, plus the 2026-09-16 sole-member repairs to `proposal_caller` and `audience_for_review` | 1: P8 (durable cooldowns through `Schedule.last_run` and the `/rules` routes landed; `TaskKind::ToolCall` was never added to `user_data/domain/schedule.rs`) | None | NOT VERIFIED on the Orin: run 2026-08-12, the reviewer runs and yields no proposal (`missing field trigger_kind`) | Let an impulse name the brief's numbered event instead of echoing a `trigger_kind` string (`ReviewerImpulse`, recipe and schema together), then `scripts/pai-bench.sh --slow` on the Orin |
-| [PAI-8 Personal context streaming](./08-personal-context-streaming.md) | 2: P1; P5, read-only IMAP and CalDAV (`pond-adapters-imap`, `pond-adapters-caldav`, synced by `pond-server/src/account_sync.rs`, 2026-08-17/18) | 1: P2 (the `giap-context` tools, off by default; context items have no `<system-context>` path) | Open: P3 `POST /context/ingest`, P4 Google OAuth, P6 Microsoft Graph and Slack, P7 webhooks, P8 `BusEvent::Ingest` to the proposer | VERIFIED on the Orin 2026-08-12 for P1 (pai-bench PAI-8); the retrieval index through the deployed binary 2026-08-17; no hardware run recorded for the mail and calendar connectors | P3: `POST /api/v1/context/ingest`, the route `SourceAvailability::AwaitingIngestRoute` names; `fixtures/personal-context/household.jsonl` is already its payload |
+| [PAI-8 Personal context streaming](./08-personal-context-streaming.md) | 2: P1; P5, read-only IMAP and CalDAV (`pond-adapters-imap`, `pond-adapters-caldav`, synced by `pond-server/src/account_sync.rs`, 2026-08-17/18) | 1: P2 (the `giap-context` tools, on by default since 2026-11-14; context items have no `<system-context>` path) | Open: P3 `POST /context/ingest`, P4 Google OAuth, P6 Microsoft Graph and Slack, P7 webhooks, P8 `BusEvent::Ingest` to the proposer | VERIFIED on the Orin 2026-08-12 for P1 (pai-bench PAI-8); the retrieval index through the deployed binary 2026-08-17; no hardware run recorded for the mail and calendar connectors | P3: `POST /api/v1/context/ingest`, the route `SourceAvailability::AwaitingIngestRoute` names; `fixtures/personal-context/household.jsonl` is already its payload |
 
 Four changes since the per-phase stamps were written, each of which moved several rows:
 
@@ -3926,7 +3926,9 @@ PAI-4 and PAI-7).** Design: [06 sections 8 and 9](./06-multi-agent-orchestration
   tools refuse a caller who reaches nothing, and an unidentified caller gets an empty list.
 - **PAI-3 and PAI-4.** A helper takes the one context from its role's snapshot (0.4-0.5 s on the
   Orin) and the prime is rebuilt afterwards; a helper run mid-turn suspends the prime's KV to a
-  file that is deleted on resume. Helper snapshots have their own eviction budget and are
+  file that is deleted on resume. Proposed 2026-12-16 (see 06, under the suspend-file decision):
+  another conversation that would evict a chat's cache suspends it too, and the file waits up to
+  30 min for that conversation's next turn instead of being deleted by the next call. Helper snapshots have their own eviction budget and are
   discarded after `agent_prefill_retention_days` unused.
 - **PAI-7.** Activations start one-step tasks; nothing outward runs, because subagents are denied
   every outward group and the approval path (P12) is not built.
@@ -4388,3 +4390,32 @@ PAI milestone).** Design and decisions: [small-model-tools.md §8.11](../small-m
   A voice turn and a helper are never offered `show_pictures` (`SCREEN_ONLY_TOOLS`), so a voice
   turn's prefix differs from a text turn's from `show_pictures` on, the same way a withheld keyed
   tool's does.
+
+**2026-12-15 — PAI-2: unlocking a door needs the person's answer, in code (touches PAI-2; not a
+PAI milestone).**
+
+- **The lock half of P-outbound has a mechanism again.** Since 2026-09-10 the rule that unlocking a
+  door needs the person's go-ahead was prose on `set_device_state`'s description, and undo could
+  unlock a door. Now `user_data/services/unlock_go_ahead.rs :: UnlockHolds` decides it. In a
+  conversation the first unlock request only records a hold, and the unlock goes through on a
+  call from a later turn of the same session within two minutes. The turn is told apart by the
+  new `TurnAuthorityRegistry::turn_serial`, which the model cannot choose. A schedule, a direct
+  dispatch (reachable by any paired client and any MCP App iframe) and any call no live turn
+  accounts for never unlock. Undo never restores "unlocked". Locking needs no go-ahead.
+- **P-outbound stays regressed for everything else.** Sending, posting, publishing and deleting
+  through a connector still have no propose-then-confirm gate; this restores only the door. Alarms
+  have no control yet, so there is nothing to disarm.
+
+**2026-12-23 — health check-ins (issue #958; touches PAI-1 and PAI-2, not a PAI milestone).** Wire
+and decisions: [my-goose-hub.md, part 1c](../my-goose-hub.md).
+
+- **PAI-1.** Only a phone linked to a member is served, for that member. The other `/me` routes give
+  a phone linked to nobody the lists of a household's only member; these refuse it, since that phone
+  is usually a guest's. A dashboard is refused even when it is linked to a member.
+- **PAI-2.** Nothing leaves the pond, and no model reads the answers. The notice and its place in the
+  notice history do not say that it is about health, and the log says that a check-in was saved,
+  never what it said. Both tables go with the member and with a factory reset.
+- **PAI-3 is left out on purpose.** Answers are not memories, and there is no tool to ask about them.
+  A chat answer would reach memory extraction, the rolling summary, the search index, the session
+  title and the room's event stream. Each needs a way to leave a private exchange out first.
+- **Owed.** A run on the Orin with a linked phone.

@@ -250,7 +250,7 @@ function describeTitle(event: ActivityEvent): Omit<EventDescription, "technical"
     case "camera.event": {
       const camera = words(text(a, "camera_id") ?? "a");
       const kind = text(a, "event_type");
-      return { title: `The ${camera} camera noticed ${kind ? words(kind) : "something"}` };
+      return { title: `The ${camera} camera noticed ${kind ? cameraEventWords(kind) : "something"}` };
     }
     case "device.state_changed": {
       const device = words(text(a, "device_id") ?? "A device");
@@ -262,8 +262,13 @@ function describeTitle(event: ActivityEvent): Omit<EventDescription, "technical"
     case "presence.profile": {
       const transition = text(a, "transition");
       const source = text(a, "source");
+      const titles: Record<string, string> = {
+        departed: "Someone left home",
+        home: "Someone is home",
+        unknown: "The Pond stopped watching whether someone is home",
+      };
       return {
-        title: transition === "departed" ? "Someone left home" : "Someone arrived home",
+        title: titles[transition ?? ""] ?? "Someone arrived home",
         detail: source ? `Noticed by ${words(source)}` : undefined,
       };
     }
@@ -386,4 +391,22 @@ function describeTitle(event: ActivityEvent): Omit<EventDescription, "technical"
 /** Describe one event in plain words, keeping the raw record in `technical`. */
 export function describeEvent(event: ActivityEvent): EventDescription {
   return { ...describeTitle(event), technical: technical(event) };
+}
+
+/** What a camera event type reads as after "noticed"; a kind this list lacks reads as its words. */
+const CAMERA_EVENT_WORDS: Record<string, string> = {
+  motion: "motion",
+  person: "a person",
+  pet: "a pet",
+  vehicle: "a vehicle",
+  package: "a package",
+  package_removed: "a package being taken away",
+  delivery_speech: "someone announcing a delivery",
+  face_detected: "a face",
+  face_recognized: "a face it knows",
+  face_unknown: "a face it doesn't know",
+};
+
+function cameraEventWords(kind: string): string {
+  return CAMERA_EVENT_WORDS[kind] ?? words(kind);
 }

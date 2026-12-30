@@ -78,7 +78,7 @@ mod tests {
     #[test]
     fn an_answer_is_not_a_promise() {
         assert!(!promises_unrun_action(
-            "It is 24 degrees and sunny in Ndenderu."
+            "It is 24 degrees and sunny in Naivasha."
         ));
         assert!(!promises_unrun_action(""));
         assert!(!promises_unrun_action("Your kitchen light is off."));
@@ -90,7 +90,7 @@ mod tests {
             "Good night! I'm looking forward to tomorrow."
         ));
         assert!(!promises_unrun_action(
-            "Let me check that for you. It is 24 degrees and sunny in Ndenderu."
+            "Let me check that for you. It is 24 degrees and sunny in Naivasha."
         ));
         assert!(promises_unrun_action("Sure. One moment..."));
     }

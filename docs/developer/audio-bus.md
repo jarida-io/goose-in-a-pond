@@ -7,18 +7,19 @@ hands it on. It also publishes its state, so nothing has to ask it whether it is
 ## Claims and lanes
 
 A sound calls `bus().claim(Claim, most, still_wanted)` and plays only while the returned `Floor`
-holds the bus; dropping the `Floor` frees it. Claims queue in three lanes, served highest first and
+holds the bus; dropping the `Floor` frees it. Claims queue in four lanes, served highest first and
 in arrival order within a lane:
 
 | Lane | Claims | Why |
 |---|---|---|
-| 2 | `Ping` | The wake ping answers the person. |
-| 1 | `Turn`, `Speech` | A voice turn, and words said whole outside one (greeting, farewell, unprompted speech, the pairing code). |
-| 0 | `Notice`, `Code`, `Sample`, `Chime`, `Test`, `Probe` | Reminders, previews, chimes, sound tests and speaker probes. |
+| 3 | `Ping` | The wake ping answers the person. |
+| 2 | `Turn`, `Speech` | A voice turn, and words said whole outside one (greeting, farewell, unprompted speech, the pairing code). |
+| 1 | `Notice`, `Code`, `Sample`, `Chime`, `Test`, `Probe` | Reminders, previews, chimes, sound tests and speaker probes. |
+| 0 | `Reading` | A news digest read aloud, which takes minutes and gives way to everything else. |
 
 A claim waiting in a higher lane asks a lower-lane holder to yield. `Floor::keep()` then answers false,
-playback stops within 25 ms and the holder drops its floor. A notice cut this way queues again and picks
-up at the sentence it was cut in.
+playback stops within 25 ms and the holder drops its floor. A notice or a reading cut this way queues
+again and picks up at the part it was cut in. Each part is made while the one before it plays.
 
 A turn holds a `TurnFloor` from `begin_utterance` to `end_utterance`, its thinking included, so nothing
 plays between its sentences. Nothing expires a hold: `ChatService`'s `TurnEnds` guard ends every turn,
@@ -29,6 +30,8 @@ the next `begin_utterance` releases a stale one, and a claim that waits a minute
 - `subscribe()`: a `watch` of `BusState`, who holds the bus and how many claims wait.
 - `subscribe_held()`: whether anything holds it. `Quiet::follow` keeps Spotify paused for as long as
   this is true, and each hold waits once for that pause (`Floor::settle`) before its first sound.
+  `music_duck` (pond-server) follows it too: music a phone plays through the pond over Bluetooth
+  drops to a quarter of its volume while the bus is held. See `docs/developer/bluetooth-audio.md`.
 - `kind="audio_bus"` trace lines for every hold, yield and release.
 
 ## The mic and speaker check

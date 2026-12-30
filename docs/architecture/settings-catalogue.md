@@ -428,6 +428,6 @@ Any change to the settings surface must keep these:
 7. **Off is the safe default for any consent or autonomy toggle,** with its own named `default_*`
    fn rather than a shared one. A failed settings read falls back to `Settings::default()`, so the
    default is also the failure behaviour. Guarded by
-   `only_the_deliberate_extension_toggles_ship_switched_off` (only `ext_context_enabled`,
-   `ext_orchestrator_enabled` and `ext_travel_enabled` ship off) and the
+   `only_the_deliberate_extension_toggles_ship_switched_off` (only `ext_orchestrator_enabled` and
+   `ext_travel_enabled` ship off) and the
    `*_toggle_defaults_off_by_its_own_route` tests.

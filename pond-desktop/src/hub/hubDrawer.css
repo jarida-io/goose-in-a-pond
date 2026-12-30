@@ -241,7 +241,7 @@
   color: var(--color-text-secondary);
 }
 
-/* ── Shell bar: the two controls that open the drawer and the bell ── */
+/* ── Shell bar: the drawer, the bell and Back ── */
 
 .shellbar {
   flex: none;
@@ -276,6 +276,14 @@
 /* Compact lift ladder (small control): hover stays at rest, as ink's compact rule has it. */
 .shellbar__btn:hover { background: var(--color-hover); }
 .shellbar__btn:active { --ink-lift: var(--ink-press-compact); }
+
+.shellbar__btn--back {
+  width: auto;
+  flex-direction: row;
+  padding: 0 16px 0 10px;
+  color: var(--color-text);
+  font: 700 14px var(--font-body), "Quicksand", sans-serif;
+}
 
 .shellbar__bar {
   display: block;

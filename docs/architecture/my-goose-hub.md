@@ -29,9 +29,9 @@ phone.
 `GET /me/hub` → `{"version":1,"about":bool,"interests":bool,"interview":bool,"news":bool,
 "todos":bool,"cart":bool,"connectors":bool,"ideas":bool,"screenshots":bool,"anchors":bool,
 "facts":bool,"questions":bool,"captures":bool,"agents":bool,"ledger":bool,"intentions":bool,
-"engine_log":bool,"activity":bool,"catalog":bool,"cards":[kind]}`. A Pond without the route
-answers 404 and the phone keeps its older My Goose. A key a Pond does not send is a part it
-does not serve: `anchors` covers `/me/anchors*` and `/me/deliverables*`, `facts` covers
+"engine_log":bool,"activity":bool,"catalog":bool,"check_ins":bool,"cards":[kind]}`. A Pond
+without the route answers 404 and the phone keeps its older My Goose. A key a Pond does not send
+is a part it does not serve: `anchors` covers `/me/anchors*` and `/me/deliverables*`, `facts` covers
 `/me/facts*` and `/me/dont*`, `agents` is `/me/agents*`, and `engine_log` is `/me/engine/jobs`.
 
 ## 0a. About you: the member's profile
@@ -355,6 +355,60 @@ currency has (`"4200.50"` KES, `"50000"` UGX); a refund is negative, and amounts
 currencies are never added together. `PATCH` takes the same string, or a number. Every ledger
 route answers 409 while Budget is not `on`.
 
+## 1c. Health check-ins
+
+Off until the member turns them on. At the time they picked, the Pond sends their own devices
+one notice, "Goose has a question for you", which opens the check-in screen (`open:
+"check_in"`). The screen takes a tap from 1 to 5 for each question, and a note; every part can
+be skipped.
+
+```
+Plan  = { "on": bool, "every": "day|weekday|week", "at": "20:00", "days": [1, 4],
+  "questions": ["sleep|energy|mood|pain"], "next_at"|null }     // days: 1 is Monday, week only
+Entry = { "id", "asked_on": "2026-12-23", "answers": {"sleep": 4}, "note"|null,
+  "created_at", "updated_at" }                                  // a question left out was skipped
+Trend = { "question", "average", "lowest", "highest", "days": [["2026-12-22", 4]] }
+```
+
+- `GET /me/check-ins?month=YYYY-MM` → `{"plan":Plan,"questions":[id],"today":{"date",
+  "entry":Entry|null},"yesterday":{"date","entry"},"week":[Trend],"month","entries":[Entry],
+  "trends":[Trend]}`. `week` is
+  today and the six days before it, whatever month is asked for; `entries` are the month's,
+  newest first, and `trends` is over them. This month when left out
+- `PUT /me/check-ins/plan` `{on, every, at, days?, questions}` → Plan; 422 for a time, day,
+  cadence or question that is not one
+- `POST /me/check-ins` `{asked_on?, answers?, note?}` → Entry. One a day: answering again
+  replaces it. Today or yesterday only; 422 for an answer outside 1 to 5, a note over 500
+  characters, or nothing answered
+- `DELETE /me/check-ins/{id}` → 204, `DELETE /me/check-ins` → 204: every answer, the plan stays
+
+**Who is served.** Only a phone linked to a member, for that member. The other `/me` routes give
+a phone linked to nobody the lists of a household's only member; these answer it 409
+with `"reason": "not_linked"`, because that phone is usually a guest's. A dashboard is answered
+409 with `"reason": "not_a_phone"`, also when it is linked to a member, because it may hang in
+the hall. It does get the notice, as it gets every notice of that member's.
+
+**A known gap.** Pairing links a phone to the only member of a household of one, whoever holds it
+(`owner_for_new_code`). A guest let in there with a code that names nobody is that member to every
+route, these included. The pairing lock, on by default, makes the member accept each phone first.
+
+**Where the answers go.** Two tables of their own, `check_in_plans` and `check_ins`, removed with
+the member and by a factory reset. No memory, summary, search index, fact sheet or model prompt
+reads them, no tool does, and the log says that a check-in was saved, never what it said.
+Neither the notice nor its place in the notice history says that it is about health.
+
+**When it is asked.** The to-do engine's half-minute clock asks, with no model. A plan is moved
+to its next time before its notice is sent, so a Pond that stops in between asks once too few,
+never twice. An ask more than two hours late or past midnight is skipped, as is one for a day
+already answered. When the household's timezone changes, every plan is given its next time in the
+new one. A plan that still asks at the same times keeps the next time it had. Quiet hours do not
+hold it: the member picked the time.
+
+**Not built.** Goose cannot be asked about the answers in chat ("how have I slept this week?");
+the screen shows the week. A chat answer would be kept by memory extraction, the rolling
+summary, the search index and the session title, and in the room anyone could hear it. Each of
+those needs a way to leave a private exchange out first. Answering by voice waits for the same.
+
 ## 2. News
 
 ```
@@ -378,7 +432,7 @@ Digest = { "id", "title", "written_at", "intro": "two sentences",
 - `GET /me/news/stories/{id}` → StoryDetail
 - `GET /me/news/digests` → `{"digests":[{id,title,written_at}]}`; `GET /me/news/digests/{id}`
 - `GET /me/news/digests/{id}/listen` → `audio/wav` in the Pond's voice
-- `POST /me/news/digests/{id}/speak` → 202, read on the house speaker now
+- `POST /me/news/digests/{id}/speak` → 202, the whole digest read on the house speaker now (`speech::speaker_reading`)
 - `POST /me/news/refresh` → 202 `{"state":"writing"}`
 - `GET /me/news?interest={id}` → the same shape, only that interest's stories, newest first, up to
   30: the page for one interest
@@ -560,7 +614,7 @@ shared with them:
 | `plan_to_confirm` | A candidate anchor waits for the member's yes | "Plan my Lamu trip" | Its `why`: "You mentioned it on 12 November." | `personal_memory`, `anchor:<id>`: the anchor, and to call `plan_for` with its kind and title, which confirms it |
 | `changed_since` | A refresh changed a deliverable they have not opened | "What changed in my plan for Diani trip?" | "Updated: Plan for Diani trip. The SGR fare rose to KSh 3,000." | `personal_memory`, `deliverable:<id>`: what changed and the new opening |
 | `ready_deliverable` | A first version, or an unsure one, they have not opened | "Tell me about my plan for Diani trip" | "Ready: Plan for Diani trip." | `personal_memory`, `deliverable:<id>`: its title, hook and opening |
-| `fact_hint` | An active fact line hints a tool the pond can use now | "What's the weather in Ndenderu this weekend?" | "On your fact sheet: Lives in Ndenderu with family." | `personal_memory`, `fact:<id>`: the line |
+| `fact_hint` | An active fact line hints a tool the pond can use now | "What's the weather in Naivasha this weekend?" | "On your fact sheet: Lives in Naivasha with family." | `personal_memory`, `fact:<id>`: the line |
 
 ```
 {"id": "ready_deliverable", "prompt": "Tell me about my plan for Diani trip",

@@ -1,7 +1,7 @@
 //! `PUT /api/v1/location/device`: a household phone tells the Pond where home is, from home.
 //!
 //! A Pond has no GPS. Without a typed place its location is the time zone's city, and a typed
-//! place is geocoded to that town's centre: a household in Ndenderu got Nairobi's weather. A
+//! place is geocoded to that town's centre: a household in Naivasha got Nairobi's weather. A
 //! paired phone has a real fix, so it may send one, under three rules:
 //!
 //! - only from the household network: a request that reached the Pond over the tailnet, or from
@@ -45,7 +45,7 @@ pub(crate) struct DeviceLocation {
     longitude: f64,
     /// The fix's horizontal accuracy in metres, as the phone reported it.
     accuracy_m: f64,
-    /// The place's name as the phone's geocoder gave it ("Ndenderu"), when it gave one.
+    /// The place's name as the phone's geocoder gave it ("Naivasha"), when it gave one.
     #[serde(default)]
     name: Option<String>,
     /// The person asked for this phone's location; otherwise only a guess is replaced.

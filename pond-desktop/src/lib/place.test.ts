@@ -125,7 +125,7 @@ describe("Find my location in Settings", () => {
     const town = placeNote({ ...guess, certain: true, source: "geocoded", name: "Nairobi, Kenya" });
     expect(town).toMatch(/^Found Nairobi, Kenya\. That is the town's centre\./);
     expect(town).toContain("Goose On The Go at home");
-    expect(placeNote({ ...guess, certain: true, source: "device", name: "Ndenderu" })).toBe("Found Ndenderu");
+    expect(placeNote({ ...guess, certain: true, source: "device", name: "Naivasha" })).toBe("Found Naivasha");
     expect(placeNote({ ...guess, note: "A note from the Pond" })).toBe("A note from the Pond");
   });
 });

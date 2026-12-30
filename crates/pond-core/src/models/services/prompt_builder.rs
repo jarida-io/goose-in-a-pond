@@ -473,7 +473,7 @@ mod tests {
     /// The owner's name as the pond's owner, as `Settings::user_name` carries it on the Orin.
     fn owners_settings() -> Settings {
         Settings {
-            user_name: "Emmanuel Charles Oyugi".to_string(),
+            user_name: "Brian Kiprono Mutai".to_string(),
             ..Settings::default()
         }
     }
@@ -500,13 +500,13 @@ mod tests {
     fn a_linked_members_turn_says_who_is_speaking() {
         let partition = build_prompt_partition(
             &owners_settings(),
-            Some(&linked_member("Emmanuel Charles Oyugi")),
+            Some(&linked_member("Brian Kiprono Mutai")),
             &default_state(),
             PROMPT_BALANCED,
         );
 
         let line = speaker_line_of(&partition).expect("no speaker line on a linked member's turn");
-        assert!(line.contains("Emmanuel Charles Oyugi"), "{line}");
+        assert!(line.contains("Brian Kiprono Mutai"), "{line}");
         assert!(
             line.contains("\"I\""),
             "the line must tie the speaker's own words to them: {line}"
@@ -571,7 +571,7 @@ mod tests {
         );
 
         assert_eq!(speaker_line_of(&partition), None);
-        assert!(!partition.dynamic_suffix.contains("Emmanuel"));
+        assert!(!partition.dynamic_suffix.contains("Brian"));
     }
 
     /// A guest gets no profile context at all.
@@ -581,7 +581,7 @@ mod tests {
             build_prompt_partition(&owners_settings(), None, &default_state(), PROMPT_BALANCED);
 
         assert_eq!(speaker_line_of(&partition), None);
-        assert!(!partition.dynamic_suffix.contains("Emmanuel"));
+        assert!(!partition.dynamic_suffix.contains("Brian"));
     }
 
     /// A name that sanitizes to nothing must not render "You are talking with ;".

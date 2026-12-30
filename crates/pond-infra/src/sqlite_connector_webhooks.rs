@@ -193,7 +193,7 @@ mod tests {
             listed[0].last_event_at.map(|t| t.timestamp()),
             Some(now.timestamp())
         );
-        assert!(!hooks.delete("emmanuel", &hook.id).await.unwrap());
+        assert!(!hooks.delete("brian", &hook.id).await.unwrap());
         assert!(hooks.delete("jerry", &hook.id).await.unwrap());
         assert!(hooks.by_token(&token).await.unwrap().is_none());
     }

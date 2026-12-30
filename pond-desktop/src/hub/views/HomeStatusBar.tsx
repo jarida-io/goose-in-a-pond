@@ -1,8 +1,10 @@
 // Home's status strip: the right half of the design's header. ShellBar above already has the
 // hamburger and bell, so nothing goes on the left, and it is 44px, not 60, to spare the widgets.
 
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { HubIco } from "../primitives/HubIco";
+import { SHELLBAR_END_ID } from "../shellbarSlot";
 import { HP_PATHS } from "../primitives/icons";
 import { greetingForHour, useNow } from "../state/useNow";
 import "./home-status-bar.css";
@@ -39,16 +41,13 @@ export function HomeStatusBar({
   const name = userName.trim();
   const monogram = name.charAt(0).toUpperCase();
 
-  return (
-    <div className="hbar" data-hook="home-status">
-      <div className="hbar__left">
-        <h1 className="hbar__greeting">
-          {greetingForHour(now.getHours())}
-          {name && <>, <span className="hbar__greeting-name">{name}</span></>}
-        </h1>
-        {subtitle && <p className="hbar__subtitle">{subtitle}</p>}
-      </div>
+  // The shell bar's slot exists only after the shell commits, so it is looked up once mounted.
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setSlot(document.getElementById(SHELLBAR_END_ID));
+  }, []);
 
+  const right = (
       <div className="hbar__right">
         {/* The design's caption reads "drag a grip to reorder". There is no drag
             in this build and the frame's controls are arrows, so the caption
@@ -133,6 +132,18 @@ export function HomeStatusBar({
           )}
         </span>
       </div>
+  );
+
+  return (
+    <div className="hbar" data-hook="home-status">
+      <div className="hbar__left">
+        <h1 className="hbar__greeting">
+          {greetingForHour(now.getHours())}
+          {name && <>, <span className="hbar__greeting-name">{name}</span></>}
+        </h1>
+        {subtitle && <p className="hbar__subtitle">{subtitle}</p>}
+      </div>
+      {slot ? createPortal(right, slot) : right}
     </div>
   );
 }

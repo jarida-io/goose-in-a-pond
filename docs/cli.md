@@ -34,7 +34,7 @@ interactive menu.
 | *(none)* | Interactive menu: diagnose, install and build, service install/start/stop/restart/remove, run in the foreground, desktop app, logs, Jetson power |
 | `status` | Print the detection banner only |
 | `doctor` | Banner plus a read-only health report; exits 1 if any check FAILs. Its mesh line (`scripts/lib/mesh.sh`) says whether this `pond-server` was built with mesh (it reads the binary itself), and warns when `mesh_enabled` is on in a binary built without it |
-| `install` | Guardrailed `bash scripts/install.sh`: passes `--no-service` when a service unit already exists, offers to stop a running Jetson service for the build, and offers Full or Minimal (`--minimal`) when interactive |
+| `install` | Guardrailed `bash scripts/install.sh`: passes `--no-service` when a service unit already exists, offers the Go the remote-access helper needs when there is none (as `go` does), offers to stop a running Jetson service for the build, and offers Full or Minimal (`--minimal`) when interactive |
 | `build` | `build-ui`, then a release `pond-server` with this host's features (CUDA features on a Jetson; stops the service during the build there). Stops first, asking, when the disk has under 5 GiB free (a full disk fails the link at the end with `signal 7 [Bus error]`). Also builds the `pondnet` remote-access helper, with a Go at or above `native/pondnet/go.mod`'s pin, offering to download one first when there is none; without Go the pond builds with remote access off. Writes a build stamp |
 | `build-ui` | `npm ci` when the lockfile is newer than `node_modules`, then `npm run build` in `pond-desktop/`, then touches `dist/` so cargo re-embeds it |
 | `build-desktop` | macOS only: `npm ci && npm run bundle:app` in `pond-desktop/` (stages a release sidecar first) |
@@ -47,7 +47,8 @@ interactive menu.
 | `litert status` | The LiteRT-LM C API library goose's `litert` backend loads for `.litertlm` models: recorded packages, verified |
 | `litert build [macos-arm64\|linux-arm64]` | Build, package, verify and record the library; default platform is this host's |
 | `litert import DIR` | Take in a package built on another host |
-| `onnxruntime status` | Jetson: the GPU ONNX Runtime the vision and face models run on (TensorRT, then CUDA), verified against its manifest, and any build of it with its phase and progress |
+| `onnxruntime status` | Jetson: the GPU ONNX Runtime (TensorRT, then CUDA), verified against its manifest: which install the pond loads (a source build of the pin first, then NVIDIA's package) and any build with its phase and progress |
+| `onnxruntime install` | Jetson (JetPack 6): download NVIDIA's `onnxruntime-gpu` package from the Jetson AI Lab index, check it against its pinned sha256, take its libraries, check on the device that each resolves and that the runtime loads its CUDA and TensorRT providers, and install it under `<data_dir>/lib/onnxruntime-gpu/1.24.0/`. Nothing is installed when any check fails. `giap.sh install` runs it on a Jetson; the pond loads it on its next start |
 | `onnxruntime build` | Jetson: build ONNX Runtime from source as onnxruntime.ai documents it, in the background (hours, logged to `~/.giap/onnxruntime/build.log`, resumable), install it under `<data_dir>/lib/onnxruntime-gpu/`, remove the 2.5 GB build tree (the wheel stays in `~/.giap/onnxruntime/dist/`), then build the TensorRT engines. Stops the pond while the build needs its memory and starts it again afterwards. With the install current for the device's CUDA and TensorRT, it only checks the engines |
 | `models pairings` | Regenerate the vision pairing table from Hugging Face |
 | `wifi-grant [remove\|status]` | Linux: install, remove or report the polkit grant that lets the pond's user join Wi-Fi from the BLE setup channel (uses sudo) |
@@ -56,7 +57,7 @@ interactive menu.
 | `admin-card [show\|rotate]` | My Pond's admin card: make it as the pond's user, seal a recovery copy (the TPM on a Jetson, a root-only file without one, the Keychain on macOS) and, on a Jetson, let the pond's user switch power modes and restart (uses sudo). `show` prints the sealed card again; `rotate` replaces it and locks every phone. See [pond administrator](architecture/pond-administrator.md) |
 | `service-account [undo\|status]` | Linux: run the pond as its own locked system account, `agamemnon` (no password, shell `/usr/sbin/nologin`). Stops the pond, makes the account, moves the data directory to `/var/lib/goose-in-a-pond` (a link stays at the old path), writes a system unit with `User=agamemnon`, points the power rule and the Wi-Fi grant at it, and starts it (uses sudo). `undo` puts back the account, unit and data directory it came from; `status` is the doctor line. See [pond administrator](architecture/pond-administrator.md#the-service-account) |
 | `provision --host HOST --key FILE [...]` | Operator machine: save a pond's printed setup card and give it a device certificate over SSH. Must be the first argument; runs `scripts/provision-device.sh` |
-| `check [AREA...] [--all\|--e2e\|--full\|--base REF\|--dry-run]` | The checks CI runs, for the areas this branch changes against `main` (`rust`, `desktop`, `go`, `shell`, `matter`, `music`), or the named ones. Reads the Rust crate lists from `ci.yml`; refuses Rust early without access to the private llama.cpp fork. Must be the first argument; `scripts/lib/local-checks.sh` |
+| `check [AREA...] [--all\|--e2e\|--full\|--base REF\|--dry-run]` | The checks CI runs, for the areas this branch changes against `main` (`rust`, `desktop`, `go`, `shell`, `matter`, `music`), or the named ones. Reads the Rust crate lists from `ci.yml`; refuses Rust early when it cannot reach the llama.cpp fork. Must be the first argument; `scripts/lib/local-checks.sh` |
 
 ### Options
 
@@ -461,3 +462,4 @@ Development and test knobs; a normal install sets none of them.
 | `GIAP_LLAMAFILE_PORT` | Port of the llamafile or llama-server subprocess (default 8080) |
 | `POND_CREDENTIALS_URL` | The credentials service for Uber and Apple Music sign-in; `off` turns it off |
 | `GIAP_RIDE_POLL_SECS` | How often a ride under way is read (default 15, at least 5) |
+| `POND_LIGHT_RING` | The pond's light ring: `apa102`, `ws2812` (SPI, `/dev/spidev0.0` unless `:device` follows), `serial:/dev/ttyACM0`, `log` or unset for none. `POND_LIGHT_RING_LEDS` (default 12) and `POND_LIGHT_RING_BRIGHTNESS` (1 to 255, default 64). See [pond-light-ring.md](architecture/pond-light-ring.md) |

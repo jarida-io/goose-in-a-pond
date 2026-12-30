@@ -403,11 +403,27 @@ pub struct Settings {
     #[serde(default = "Settings::default_vision_face_on_motion")]
     pub vision_face_on_motion: bool,
 
+    /// Listen to the camera's audio for someone at the door saying they have a delivery. Off
+    /// until the household turns it on: it hears passers-by, so it is never enabled silently.
+    #[serde(default = "Settings::default_vision_listen_for_deliveries")]
+    pub vision_listen_for_deliveries: bool,
+
+    /// Where the doorstep audio comes from; empty takes it from `vision_camera_url`, which an
+    /// RTSP camera carries with its picture.
+    #[serde(default)]
+    pub vision_audio_url: String,
+
+    /// Cameras beside the main one, each with its own capture, events and doorstep ear.
+    #[serde(default)]
+    pub vision_extra_cameras: Vec<super::vision::CameraSource>,
+
     /// Kinds of camera event to record and announce; empty records every kind.
     #[serde(default = "Settings::default_vision_event_types")]
     pub vision_event_types: Vec<String>,
 
-    /// Allow downloading picture support (vision encoder mmproj) on budgeted devices.
+    /// On a budgeted device (the Jetson), let the chat model load its picture encoder, downloading
+    /// it if missing. Off, the encoder is not used even when it is on disk: parcel checks and
+    /// pictures in chat stop. Shown as "Let the model see pictures".
     #[serde(default = "Settings::default_picture_support_download_enabled")]
     pub picture_support_download_enabled: bool,
 
@@ -928,6 +944,9 @@ impl Default for Settings {
             vision_classifier_confidence: Self::default_vision_classifier_confidence(),
             vision_face_recognition_enabled: Self::default_vision_face_recognition_enabled(),
             vision_face_on_motion: Self::default_vision_face_on_motion(),
+            vision_listen_for_deliveries: Self::default_vision_listen_for_deliveries(),
+            vision_audio_url: String::new(),
+            vision_extra_cameras: Vec::new(),
             vision_event_types: Self::default_vision_event_types(),
             picture_support_download_enabled: Self::default_picture_support_download_enabled(),
             matter_ws_url: Self::default_matter_ws_url(),
@@ -1167,7 +1186,7 @@ impl Settings {
     }
 
     /// Whether looked-up coordinates `(lat, lon)` name the place this precise location is in, so
-    /// a new spelling of its name ("Ndenderu, Kenya" for "Ndenderu, Kiambu County") keeps the
+    /// a new spelling of its name ("Naivasha, Kenya" for "Naivasha, Nakuru County") keeps the
     /// fix rather than replacing it with the town's centre. False when the location is a guess.
     pub fn precise_location_is_near(&self, lat: f64, lon: f64) -> bool {
         self.weather_location_is_precise()
@@ -1205,6 +1224,9 @@ impl Settings {
     }
     fn default_vision_face_on_motion() -> bool {
         factory_defaults::boolean("vision_face_on_motion", true)
+    }
+    fn default_vision_listen_for_deliveries() -> bool {
+        factory_defaults::boolean("vision_listen_for_deliveries", false)
     }
     fn default_vision_event_types() -> Vec<String> {
         super::vision::EVENT_TYPES
@@ -1611,9 +1633,9 @@ mod tests {
         }
     }
 
-    // A phone's fix in Ndenderu, and the centre a lookup of "Ndenderu, Kenya" returns.
-    const HOME: (f64, f64) = (-1.215, 36.741);
-    const NDENDERU_CENTRE: (f64, f64) = (-1.19376, 36.74625);
+    // A phone's fix in Naivasha, and the centre a lookup of "Naivasha, Kenya" returns.
+    const HOME: (f64, f64) = (-0.739, 36.428);
+    const NAIVASHA_CENTRE: (f64, f64) = (-0.71776, 36.43325);
     const MOMBASA: (f64, f64) = (-4.0435, 39.6682);
 
     #[test]
@@ -1621,7 +1643,7 @@ mod tests {
         for source in [WEATHER_LOCATION_DEVICE, WEATHER_LOCATION_MANUAL] {
             let s = at(source, HOME.0, HOME.1);
             assert!(
-                s.precise_location_is_near(NDENDERU_CENTRE.0, NDENDERU_CENTRE.1),
+                s.precise_location_is_near(NAIVASHA_CENTRE.0, NAIVASHA_CENTRE.1),
                 "{source}"
             );
         }
@@ -1632,9 +1654,9 @@ mod tests {
         let device = at(WEATHER_LOCATION_DEVICE, HOME.0, HOME.1);
         assert!(!device.precise_location_is_near(MOMBASA.0, MOMBASA.1));
         let guess = at(WEATHER_LOCATION_GEOCODED, HOME.0, HOME.1);
-        assert!(!guess.precise_location_is_near(NDENDERU_CENTRE.0, NDENDERU_CENTRE.1));
+        assert!(!guess.precise_location_is_near(NAIVASHA_CENTRE.0, NAIVASHA_CENTRE.1));
         let older_pond = at("", HOME.0, HOME.1);
-        assert!(!older_pond.precise_location_is_near(NDENDERU_CENTRE.0, NDENDERU_CENTRE.1));
+        assert!(!older_pond.precise_location_is_near(NAIVASHA_CENTRE.0, NAIVASHA_CENTRE.1));
     }
 
     #[test]
@@ -2198,6 +2220,11 @@ mod tests {
             "voice_max_turns",
             // No control yet.
             "vad_backend",
+            // Its switch comes with the phone's camera settings and the notice it must show
+            // first; until then only `PUT /api/v1/camera/settings` sets them.
+            "vision_listen_for_deliveries",
+            "vision_audio_url",
+            "vision_extra_cameras",
             // Its control comes with the phone's Voice agent page, beside the detector it reports.
             "voice_wake_detector",
             // Needs a `vision-onnx` build; its UI comes with the Models-tab vision section.

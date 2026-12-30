@@ -1,4 +1,5 @@
 pub mod code_announcer;
+pub mod light_ring;
 pub mod personal_data_wipe;
 pub mod pond_status_reporter;
 pub mod service_advertiser;

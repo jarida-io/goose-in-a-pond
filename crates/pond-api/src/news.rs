@@ -524,7 +524,8 @@ fn wav_response(wav: Vec<u8>) -> Response {
         .into_response()
 }
 
-/// `POST /me/news/digests/{id}/speak`: the intro and the headings on the house speaker, now.
+/// `POST /me/news/digests/{id}/speak`: the whole digest on the house speaker, now, as the member
+/// asked; the house says only its opening and headings when it speaks a digest unasked.
 async fn speak(
     State(state): State<Arc<AppState>>,
     principal: Option<Extension<Principal>>,
@@ -551,9 +552,9 @@ async fn speak(
                 .cloned()
                 .unwrap_or(p.display_name)
         });
-    let text = speech::speaker_text(&digest, name.as_deref());
+    let text = speech::speaker_reading(&digest, name.as_deref());
     tokio::spawn(async move {
-        if let Err(e) = speaker.announce(&text).await {
+        if let Err(e) = speaker.read_out(&text).await {
             tracing::warn!(target: "giap::trace", kind = "news_speak_failed", error = %e);
         }
     });

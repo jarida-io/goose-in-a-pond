@@ -106,7 +106,7 @@ pub struct CompleteTodoParams {
 impl ScheduleMcpServer {
     #[tool(description = "\
 Remind the person of something, or put it on their to-do list in My Goose: their phone gets it \
-at a time, on a repeat, or at a place. For \"remind me to call Emmanuel when I get home\", \
+at a time, on a repeat, or at a place. For \"remind me to call Benjamin when I get home\", \
 \"remind me on Friday at 9 to call the garage\", \"every weekday at 18:00 remind me to \
 stretch\", \"add renew the logbook to my to-dos\". Any reminder goes here, not to set_timer \
 (a countdown) or create_schedule (work Goose does by itself).")]
@@ -1055,8 +1055,8 @@ mod tests {
             (MAX_LIST_CHARS, MAX_STEPS)
         );
 
-        add_for(&repo, "emmanuel", asks("Buy milk"), now(), NAIROBI).await;
-        let plain = open(&repo, "emmanuel").await.remove(0);
+        add_for(&repo, "brian", asks("Buy milk"), now(), NAIROBI).await;
+        let plain = open(&repo, "brian").await.remove(0);
         assert_eq!(line(&plain), format!("- [{}] Buy milk (todo)", plain.id));
     }
 
