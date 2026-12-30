@@ -25,8 +25,13 @@ export interface ToolCallData {
 /** The orchestration hook sets the callbacks before calling any action method. */
 export interface VoiceBackend {
   // ── Recording ──────────────────────────────────────────
-  /** `authToken`/`sessionId` allow a speculative LLM request while silence is being confirmed. */
-  recordWithVad(authToken?: string, sessionId?: string): Promise<Blob | null>;
+  /**
+   * Records until the speaker stops, `maxMs` passes or `finishRecording` is called; null when nobody
+   * spoke. `authToken`/`sessionId` allow a speculative LLM request while silence is being confirmed.
+   */
+  recordWithVad(authToken?: string, sessionId?: string, maxMs?: number): Promise<Blob | null>;
+  /** End the recording now and keep it: `recordWithVad` resolves with what it has. */
+  finishRecording(): void;
   /** Cancel in-progress recording without sending. */
   abortRecording(): void;
 

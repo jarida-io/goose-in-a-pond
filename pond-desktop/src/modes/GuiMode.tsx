@@ -4,6 +4,7 @@ import { useAppState, useAppDispatch } from "../state/useAppContext";
 import type { GuiSection } from "../desktopState";
 import type { ScheduleRunNotification } from "../api/types";
 import { NotificationsPopover } from "../hub/NotificationsPopover";
+import { useBackTarget } from "../hub/state/backTrail";
 import { Hub } from "../hub/Hub";
 import { HubDrawer, type DrawerNav } from "../hub/HubDrawer";
 import { ShellBar } from "../hub/ShellBar";
@@ -65,6 +66,7 @@ export function GuiMode() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
   const closeBell = useCallback(() => setBellOpen(false), []);
+  const backTo = useBackTarget<GuiSection>("giap-back-sections", state.section, "dashboard");
 
   // As the Notifications section opens a row: a run's "View on Canvas" carries its debrief.
   function openFromNotification(route: string, run?: ScheduleRunNotification) {
@@ -95,6 +97,7 @@ export function GuiMode() {
           onBell={() => setBellOpen((o) => !o)}
           unread={centreUnreadCount(state.scheduleRuns, state.householdNotices)}
           bellOpen={bellOpen}
+          onBack={backTo ? () => dispatch({ type: "SET_SECTION", payload: backTo }) : undefined}
           renderBellPanel={(bell) => (
             <NotificationsPopover
               anchorRef={bell}

@@ -21,7 +21,10 @@ export function HomeView({ go }: HomeViewProps) {
       onNavigate={(section) =>
         go ? go(section) : dispatch({ type: "SET_SECTION", payload: section })
       }
-      onTalk={() => dispatch({ type: "SET_MODE", payload: "voice" })}
+      onTalk={() => {
+        dispatch({ type: "REQUEST_RECORDING" });
+        dispatch({ type: "SET_MODE", payload: "voice" });
+      }}
       // Send first, then navigate, as in `sections/Dashboard.tsx` (which says why).
       onAsk={(prompt) => {
         sendTurn({ text: prompt });

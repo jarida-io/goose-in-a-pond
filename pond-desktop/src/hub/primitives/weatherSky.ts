@@ -61,8 +61,8 @@ export function isFoggy(icon: string, cond: string): boolean {
 /** The side of one precipitation tile, in px; a sheet repeats it and slides by exactly this much. */
 export const PRECIP_TILE = 160;
 
-function svgTile(body: string): string {
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${PRECIP_TILE}' height='${PRECIP_TILE}'>${body}</svg>`;
+export function svgTile(body: string, side: number = PRECIP_TILE): string {
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${side}' height='${side}'>${body}</svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
@@ -85,25 +85,25 @@ export function rainTile(seed: number, count: number, length: number, alpha: num
   return svgTile(body);
 }
 
-/** One seamless tile of snowflakes, drawn again across each edge they overlap. */
-export function snowTile(seed: number, count: number, size: number): string {
+/** One seamless tile of snowflakes, drawn again across each edge they overlap. `rgb` is "r,g,b". */
+export function snowTile(seed: number, count: number, size: number, side: number = PRECIP_TILE, rgb = "255,255,255"): string {
   const r = seededRandom(seed);
   let body = "";
   for (let i = 0; i < count; i++) {
-    const x = r() * PRECIP_TILE;
-    const y = r() * PRECIP_TILE;
+    const x = r() * side;
+    const y = r() * side;
     const rad = size * (0.6 + r() * 0.6);
     const a = (0.55 + r() * 0.4).toFixed(2);
-    for (const dx of [-PRECIP_TILE, 0, PRECIP_TILE]) {
-      for (const dy of [-PRECIP_TILE, 0, PRECIP_TILE]) {
+    for (const dx of [-side, 0, side]) {
+      for (const dy of [-side, 0, side]) {
         const cx = x + dx;
         const cy = y + dy;
-        if (cx < -rad || cx > PRECIP_TILE + rad || cy < -rad || cy > PRECIP_TILE + rad) continue;
-        body += `<circle cx='${cx.toFixed(1)}' cy='${cy.toFixed(1)}' r='${rad.toFixed(1)}' fill='rgba(255,255,255,${a})'/>`;
+        if (cx < -rad || cx > side + rad || cy < -rad || cy > side + rad) continue;
+        body += `<circle cx='${cx.toFixed(1)}' cy='${cy.toFixed(1)}' r='${rad.toFixed(1)}' fill='rgba(${rgb},${a})'/>`;
       }
     }
   }
-  return svgTile(body);
+  return svgTile(body, side);
 }
 
 /** Mulberry32: the same seed gives the same sequence, so a re-mounted sky does not reshuffle. */

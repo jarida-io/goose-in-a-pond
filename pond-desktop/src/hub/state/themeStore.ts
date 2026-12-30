@@ -14,6 +14,7 @@ import {
   type AccentName,
   type InkTheme,
 } from "@jarida/ink";
+import { CHRISTMAS_BG, christmasTheme, EVERGREEN } from "./christmas";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -26,6 +27,10 @@ export interface ThemeState {
   theme: ThemeChoice;
   accent: AccentName;
   density: DensityChoice;
+  /** Christmas colours over the chosen theme; `accent` is kept, and returns when this goes off. */
+  christmas: boolean;
+  /** Whether Christmas snows; means nothing while `christmas` is off. */
+  snowfall: boolean;
   /** Auto resolved by time of day. */
   resolvedTheme: "light" | "dark";
   /** Resolved theme for `InkProvider` and JS token reads; built here so DOM and context never disagree. */
@@ -44,8 +49,8 @@ export const ACCENT_PALETTES = ACCENTS;
 export const SHIPPED_BG = { light: "#FAF3E1", dark: "#131119" } as const;
 
 /** Every ground an ink edge lands on, as shipped: ink's panels and the stylesheet's page. */
-export function shippedGrounds(ink: InkTheme): string[] {
-  return grounds({ ...ink.color, bg: SHIPPED_BG[ink.scheme] });
+export function shippedGrounds(ink: InkTheme, bg: string = SHIPPED_BG[ink.scheme]): string[] {
+  return grounds({ ...ink.color, bg });
 }
 
 // ─── localStorage keys ────────────────────────────────────────────────────────
@@ -53,6 +58,8 @@ export function shippedGrounds(ink: InkTheme): string[] {
 const KEY_THEME   = "goosehub_theme";
 const KEY_ACCENT  = "goosehub_accent";
 const KEY_DENSITY = "goosehub_density";
+const KEY_CHRISTMAS = "goosehub_christmas";
+const KEY_SNOWFALL = "goosehub_snowfall";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -76,7 +83,9 @@ function isDensityChoice(v: unknown): v is DensityChoice {
   return v === "Comfortable" || v === "Compact";
 }
 
-function readFromStorage(): { theme: ThemeChoice; accent: AccentName; density: DensityChoice } {
+type Choices = Pick<ThemeState, "theme" | "accent" | "density" | "christmas" | "snowfall">;
+
+function readFromStorage(): Choices {
   try {
     const t = localStorage.getItem(KEY_THEME);
     const a = localStorage.getItem(KEY_ACCENT);
@@ -85,21 +94,31 @@ function readFromStorage(): { theme: ThemeChoice; accent: AccentName; density: D
       theme:   isThemeChoice(t)   ? t : "Light",
       accent:  isAccentName(a)    ? a : "Purple",
       density: isDensityChoice(d) ? d : "Comfortable",
+      christmas: localStorage.getItem(KEY_CHRISTMAS) === "1",
+      snowfall: localStorage.getItem(KEY_SNOWFALL) !== "0",
     };
   } catch {
-    return { theme: "Light", accent: "Purple", density: "Comfortable" };
+    return { theme: "Light", accent: "Purple", density: "Comfortable", christmas: false, snowfall: true };
   }
 }
 
-function applyToDOM(theme: ThemeChoice, accent: AccentName, density: DensityChoice): InkTheme {
-  const resolved = resolveTheme(theme);
+function buildInk({ theme, accent, density, christmas }: Choices): InkTheme {
   const ink = createTheme({
-    scheme: resolved,
+    scheme: resolveTheme(theme),
     accent,
     density: density === "Compact" ? "compact" : "comfortable",
   });
+  return christmas ? christmasTheme(ink, shippedGrounds(ink, CHRISTMAS_BG[ink.scheme])) : ink;
+}
+
+function applyToDOM(choices: Choices): InkTheme {
+  const { accent, density, christmas, snowfall } = choices;
+  const ink = buildInk(choices);
+  const resolved = ink.scheme;
 
   const root = document.documentElement;
+  root.toggleAttribute("data-christmas", christmas);
+  root.toggleAttribute("data-snowfall", christmas && snowfall);
   root.dataset.theme = resolved;
   root.dataset.density = density.toLowerCase();
 
@@ -116,9 +135,9 @@ function applyToDOM(theme: ThemeChoice, accent: AccentName, density: DensityChoi
   //
   // Floored at a UI boundary's 3:1 on every ground, not just the page: dark Purple clears the
   // page and fails the panel, and readable() returns the accent untouched when it clears.
-  const edgeGrounds = shippedGrounds(ink);
-  const edgeColor = readable(ink.color.accent, edgeGrounds, "nonText");
-  if (edgeColor !== ink.color.accent) {
+  const edgeGrounds = shippedGrounds(ink, christmas ? CHRISTMAS_BG[resolved] : undefined);
+  const edgeColor = readable(christmas ? EVERGREEN[resolved] : ink.color.accent, edgeGrounds, "nonText");
+  if (!christmas && edgeColor !== ink.color.accent) {
     // A silent accent substitution is a hard debug later.
     const worst = Math.min(...edgeGrounds.map((g) => ratio(ink.color.accent, g)));
     console.warn(
@@ -135,7 +154,8 @@ function applyToDOM(theme: ThemeChoice, accent: AccentName, density: DensityChoi
   // --color-bg had no visible effect. Removing the inline value lets design-tokens.css's
   // own :root / :root[data-theme="dark"] rule win back, the same light/dark switch
   // `root.dataset.theme` above already drives for every other per-theme override there.
-  root.style.removeProperty("--color-bg");
+  if (christmas) root.style.setProperty("--color-bg", CHRISTMAS_BG[resolved]);
+  else root.style.removeProperty("--color-bg");
 
   return ink;
 }
@@ -147,11 +167,7 @@ const initial = readFromStorage();
 let _state: ThemeState = {
   ...initial,
   resolvedTheme: resolveTheme(initial.theme),
-  ink: createTheme({
-    scheme: resolveTheme(initial.theme),
-    accent: initial.accent,
-    density: initial.density === "Compact" ? "compact" : "comfortable",
-  }),
+  ink: buildInk(initial),
 };
 
 const _listeners = new Set<() => void>();
@@ -169,27 +185,41 @@ function _snapshot(): ThemeState {
 function setTheme(theme: ThemeChoice): void {
   try { localStorage.setItem(KEY_THEME, theme); } catch { /* ignore */ }
   _state = { ..._state, theme, resolvedTheme: resolveTheme(theme) };
-  _state = { ..._state, ink: applyToDOM(_state.theme, _state.accent, _state.density) };
+  _state = { ..._state, ink: applyToDOM(_state) };
   _notify();
 }
 
 function setAccent(accent: AccentName): void {
   try { localStorage.setItem(KEY_ACCENT, accent); } catch { /* ignore */ }
   _state = { ..._state, accent };
-  _state = { ..._state, ink: applyToDOM(_state.theme, _state.accent, _state.density) };
+  _state = { ..._state, ink: applyToDOM(_state) };
   _notify();
 }
 
 function setDensity(density: DensityChoice): void {
   try { localStorage.setItem(KEY_DENSITY, density); } catch { /* ignore */ }
   _state = { ..._state, density };
-  _state = { ..._state, ink: applyToDOM(_state.theme, _state.accent, _state.density) };
+  _state = { ..._state, ink: applyToDOM(_state) };
+  _notify();
+}
+
+function setChristmas(christmas: boolean): void {
+  try { localStorage.setItem(KEY_CHRISTMAS, christmas ? "1" : "0"); } catch { /* ignore */ }
+  _state = { ..._state, christmas };
+  _state = { ..._state, ink: applyToDOM(_state) };
+  _notify();
+}
+
+function setSnowfall(snowfall: boolean): void {
+  try { localStorage.setItem(KEY_SNOWFALL, snowfall ? "1" : "0"); } catch { /* ignore */ }
+  _state = { ..._state, snowfall };
+  _state = { ..._state, ink: applyToDOM(_state) };
   _notify();
 }
 
 // ─── Bootstrap: apply immediately on module load ──────────────────────────────
 
-_state = { ..._state, ink: applyToDOM(_state.theme, _state.accent, _state.density) };
+_state = { ..._state, ink: applyToDOM(_state) };
 
 // ─── useSyncExternalStore subscription ───────────────────────────────────────
 
@@ -204,7 +234,9 @@ export function useTheme(): ThemeState & {
   setTheme: (t: ThemeChoice) => void;
   setAccent: (a: AccentName) => void;
   setDensity: (d: DensityChoice) => void;
+  setChristmas: (on: boolean) => void;
+  setSnowfall: (on: boolean) => void;
 } {
   const state = useSyncExternalStore(_subscribe, _snapshot, _snapshot);
-  return { ...state, setTheme, setAccent, setDensity };
+  return { ...state, setTheme, setAccent, setDensity, setChristmas, setSnowfall };
 }

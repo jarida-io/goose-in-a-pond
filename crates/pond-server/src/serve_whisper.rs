@@ -20,6 +20,10 @@ use crate::voice_models::WhisperModel;
 
 /// How long a model nobody holds stays loaded after its last use.
 const IDLE: Duration = Duration::from_secs(5);
+/// With at least this much memory available, releasing a model buys nothing and the next
+/// transcription pays a multi-second reload; the model then stays for [`IDLE_ROOMY`] instead.
+const ROOMY_AVAILABLE_MB: u64 = 3072;
+const IDLE_ROOMY: Duration = Duration::from_secs(600);
 const REAP_EVERY: Duration = Duration::from_secs(2);
 /// The full model (about 330 MB on the Jetson) loads only with this much available; below it, a
 /// transcription uses the wake-only copy instead. Loading it beside a room conversation, the
@@ -231,14 +235,15 @@ impl ServeWhisper {
         Ok(whisper)
     }
 
-    /// Let go of each model nobody holds and nobody has used for [`IDLE`].
+    /// Let go of each model nobody holds and nobody has used for [`idle_limit`].
     fn release_idle(&self) {
+        let limit = idle_limit(available_mb());
         let mut released = false;
         for slot in [&self.full, &self.wake] {
             let mut held = lock(slot);
             let idle = held
                 .as_ref()
-                .filter(|h| Arc::strong_count(&h.whisper) == 1 && h.used.elapsed() >= IDLE)
+                .filter(|h| Arc::strong_count(&h.whisper) == 1 && h.used.elapsed() >= limit)
                 .map(|h| h.which);
             if let Some(which) = idle {
                 *held = None;
@@ -256,8 +261,13 @@ impl ServeWhisper {
         }
     }
 
-    /// Drop any loaded model not currently in a call, and hand its pages back to the OS.
+    /// Drop any loaded model not currently in a call, and hand its pages back to the OS. Not
+    /// while memory is roomy: `/transcribe` notes user activity first, so this would drop the very
+    /// model the request is about to use.
     pub fn release_unheld(&self, reason: &'static str) {
+        if is_roomy(available_mb()) {
+            return;
+        }
         let mut released = false;
         for slot in [&self.full, &self.wake] {
             let mut held = lock(slot);
@@ -317,6 +327,18 @@ impl SpeechEngine for ServeWhisper {
     }
 }
 
+fn is_roomy(available_mb: Option<u64>) -> bool {
+    available_mb.is_some_and(|mb| mb >= ROOMY_AVAILABLE_MB)
+}
+
+fn idle_limit(available_mb: Option<u64>) -> Duration {
+    if is_roomy(available_mb) {
+        IDLE_ROOMY
+    } else {
+        IDLE
+    }
+}
+
 /// `MemAvailable`, where the system reports it.
 fn available_mb() -> Option<u64> {
     let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
@@ -339,5 +361,24 @@ impl SpeechTranscriber for DoorstepTranscriber {
         let (samples, prompt) = (samples.to_vec(), prompt.to_string());
         tokio::task::spawn_blocking(move || whisper.transcribe_pcm_prompted(&samples, &prompt))
             .await?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_roomy_machine_keeps_whisper_loaded_between_utterances() {
+        assert!(is_roomy(Some(ROOMY_AVAILABLE_MB)));
+        assert_eq!(idle_limit(Some(8_000)), IDLE_ROOMY);
+    }
+
+    #[test]
+    fn a_tight_or_unknown_machine_releases_as_before() {
+        assert!(!is_roomy(Some(ROOMY_AVAILABLE_MB - 1)));
+        assert!(!is_roomy(None));
+        assert_eq!(idle_limit(Some(900)), IDLE);
+        assert_eq!(idle_limit(None), IDLE);
     }
 }

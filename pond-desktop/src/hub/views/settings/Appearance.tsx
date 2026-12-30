@@ -11,6 +11,7 @@ import { Switch } from "../../../components/Switch";
 import { DeviceTile } from "../../primitives/DeviceTile";
 import type { DeviceData } from "../../data/mockHome";
 import { hubSetDevice } from "../../state/hubStore";
+import { WallpaperCard } from "./WallpaperCard";
 
 // ─── A sample device shown as a live accent preview ──────────────────────────
 
@@ -116,7 +117,10 @@ function SetCard({ title, children }: { title: string; children: React.ReactNode
 // ─── Main view ───────────────────────────────────────────────────────────────
 
 export function AppearanceView() {
-  const { theme, accent, density, setTheme, setAccent, setDensity } = useTheme();
+  const {
+    theme, accent, density, christmas, snowfall,
+    setTheme, setAccent, setDensity, setChristmas, setSnowfall,
+  } = useTheme();
   const { enterSends, setEnterSends } = useEnterSends();
 
   const themeOptions: ThemeChoice[]   = ["Light", "Dark", "Auto"];
@@ -129,7 +133,7 @@ export function AppearanceView() {
       <div className="setd__titlerow">
         <div>
           <h1 className="view-title">Appearance</h1>
-          <p className="view-sub">Theme, accent, day / night and typing</p>
+          <p className="view-sub">Theme, accent, Christmas, wallpaper, day / night and typing</p>
         </div>
       </div>
 
@@ -160,6 +164,33 @@ export function AppearanceView() {
           </div>
         </SetCard>
 
+        <SetCard title="Christmas">
+          <div className="srow" style={{ cursor: "default" }}>
+            <div className="srow__text">
+              <span className="srow__label">Christmas theme</span>
+              <span className="srow__sub">
+                {christmas
+                  ? "Your own accent color comes back when you turn this off"
+                  : "Berry red, evergreen and frost, in light or dark"}
+              </span>
+            </div>
+            <div className="srow__control">
+              <Switch checked={christmas} onChange={setChristmas} label="Christmas theme" />
+            </div>
+          </div>
+          {christmas && (
+            <div className="srow" style={{ cursor: "default" }}>
+              <div className="srow__text">
+                <span className="srow__label">Snowfall</span>
+                <span className="srow__sub">Snow drifting down the screen, mostly behind the cards</span>
+              </div>
+              <div className="srow__control">
+                <Switch checked={snowfall} onChange={setSnowfall} label="Snowfall" />
+              </div>
+            </div>
+          )}
+        </SetCard>
+
         {/* Accent */}
         <SetCard title="Accent color">
           <div className="swatches">
@@ -172,6 +203,10 @@ export function AppearanceView() {
               />
             ))}
           </div>
+        </SetCard>
+
+        <SetCard title="Wallpaper">
+          <WallpaperCard />
         </SetCard>
 
         {/* Density */}

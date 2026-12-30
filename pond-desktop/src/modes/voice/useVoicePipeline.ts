@@ -12,7 +12,8 @@ import {
 } from "./VoiceBackend";
 import { asksForAnAnswer } from "./wakePhrase";
 
-const NO_SPEECH_TIMEOUT_MS = 8_000;
+/** The least a recording may run: the recorder ends on silence, so a short setting only cuts speech off. */
+const MIN_RECORDING_SECS = 30;
 
 export interface VoicePipelineAPI {
   audioLevel: number;
@@ -33,15 +34,17 @@ export function useVoicePipeline(): VoicePipelineAPI {
   const [audioLevel, setAudioLevel] = useState(0);
   const [waitingMessage, setWaitingMessage] = useState<string | null>(null);
   const [wakeWord, setWakeWord] = useState("");
-  const [maxSecs, setMaxSecs] = useState(30);
-  const [secsLeft, setSecsLeft] = useState(30);
+  const [maxSecs, setMaxSecs] = useState(MIN_RECORDING_SECS);
+  const [secsLeft, setSecsLeft] = useState(MIN_RECORDING_SECS);
+
+  // The backend is imported lazily and the settings are fetched, in either order: the wake listener needs both.
+  const [backendReady, setBackendReady] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   const backendRef = useRef<VoiceBackend | null>(null);
   const prevStateRef = useRef<VoiceState>("idle");
   const bargedInRef = useRef(false);
-  const noSpeechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const autoStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wakeVariantsRef = useRef<string[]>([]);
   // `voice_thinking_tone_enabled`, read in effect closures (hence a ref); undefined until loaded = on.
   const thinkingToneRef = useRef<boolean | undefined>(undefined);
@@ -57,12 +60,20 @@ export function useVoicePipeline(): VoicePipelineAPI {
     if (backend && wakeWord) backend.startWakeListener(wakeWord, wakeVariantsRef.current);
   };
 
+  // Talk on Home asks the screen to record at once; taken right after the wake listener is up, as
+  // the listener's own start would otherwise put the screen back to waiting over the recording.
+  const startRecordingRef = useRef<() => void>(() => {});
+  const takeRecordingRequestRef = useRef<() => void>(() => {});
+  takeRecordingRequestRef.current = () => {
+    if (!stateRef.current.requestedRecording) return;
+    dispatch({ type: "TAKE_RECORDING_REQUEST" });
+    startRecordingRef.current();
+  };
+
   // ── Cleanup helpers ────────────────────────────────────
 
   const clearTimers = useCallback(() => {
-    if (noSpeechTimerRef.current) { clearTimeout(noSpeechTimerRef.current); noSpeechTimerRef.current = null; }
     if (countdownTimerRef.current) { clearInterval(countdownTimerRef.current); countdownTimerRef.current = null; }
-    if (autoStopTimerRef.current) { clearTimeout(autoStopTimerRef.current); autoStopTimerRef.current = null; }
     setSecsLeft(maxSecs);
   }, [maxSecs]);
 
@@ -89,13 +100,17 @@ export function useVoicePipeline(): VoicePipelineAPI {
           type: "APPEND_TRANSCRIPT",
           payload: { id: nextTranscriptId(), role: "user", text, timestamp: Date.now() },
         });
+        // The reply's tokens go to the last message, so its empty bubble follows the question.
+        dispatch({
+          type: "APPEND_TRANSCRIPT",
+          payload: { id: nextTranscriptId(), role: "agent", text: "", timestamp: Date.now() },
+        });
       };
 
       backend.onAgentToken = (token, done) => {
         if (done) {
           dispatch({ type: "APPEND_AGENT_TOKEN", payload: { token: "", done: true } });
         } else if (token) {
-          // Seed agent message on first token
           dispatch({ type: "APPEND_AGENT_TOKEN", payload: { token, done: false } });
         }
       };
@@ -129,11 +144,6 @@ export function useVoicePipeline(): VoicePipelineAPI {
 
       backend.onWakeDetected = async (wav) => {
         dispatch({ type: "SET_VOICE_STATE", payload: "thinking" });
-        // Seed empty agent message for streaming
-        dispatch({
-          type: "APPEND_TRANSCRIPT",
-          payload: { id: nextTranscriptId(), role: "agent", text: "", timestamp: Date.now() },
-        });
         const s = stateRef.current;
         await backend.runPipeline(wav, {
           stripWakeWord: wakeWord || undefined,
@@ -159,12 +169,15 @@ export function useVoicePipeline(): VoicePipelineAPI {
           }, 500);
         }
       };
+
+      setBackendReady(true);
     });
 
     return () => {
       destroyed = true;
       backendRef.current?.destroy();
       backendRef.current = null;
+      setBackendReady(false);
     };
   }, [state.serverUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -173,7 +186,7 @@ export function useVoicePipeline(): VoicePipelineAPI {
   useEffect(() => {
     api.getSettings().then((s) => {
       const dur = s.voice_recording_duration_secs;
-      if (typeof dur === "number" && dur > 0) { setMaxSecs(dur); setSecsLeft(dur); }
+      if (typeof dur === "number" && dur > MIN_RECORDING_SECS) { setMaxSecs(dur); setSecsLeft(dur); }
 
       const ww = s.voice_wake_word;
       if (typeof ww === "string" && ww.trim()) setWakeWord(ww.trim());
@@ -181,14 +194,15 @@ export function useVoicePipeline(): VoicePipelineAPI {
       if (typeof s.voice_thinking_tone_enabled === "boolean") {
         thinkingToneRef.current = s.voice_thinking_tone_enabled;
       }
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => setSettingsLoaded(true));
   }, []);
 
   // ── Wake word listener management ──────────────────────
 
   useEffect(() => {
     const backend = backendRef.current;
-    if (!backend || !wakeWord) return;
+    if (!backendReady || !settingsLoaded || !backend) return;
+    if (!wakeWord) { takeRecordingRequestRef.current(); return; }
 
     // Load calibrated variants
     api.getSettings().then((s) => {
@@ -196,14 +210,16 @@ export function useVoicePipeline(): VoicePipelineAPI {
       wakeVariantsRef.current = variants;
       backend.startWakeListener(wakeWord, variants);
       dispatch({ type: "SET_VOICE_STATE", payload: "wait" });
+      takeRecordingRequestRef.current();
     }).catch(() => {
       wakeVariantsRef.current = [];
       backend.startWakeListener(wakeWord, []);
       dispatch({ type: "SET_VOICE_STATE", payload: "wait" });
+      takeRecordingRequestRef.current();
     });
 
     return () => { backend.stopWakeListener(); };
-  }, [wakeWord, dispatch]);
+  }, [backendReady, settingsLoaded, wakeWord, dispatch]);
 
   // ── Conversational turn-taking ─────────────────────────
   // After a barge-in, or a reply that asked something, auto-record the next turn. "thinking" ->
@@ -229,41 +245,7 @@ export function useVoicePipeline(): VoicePipelineAPI {
         return;
       }
 
-      dispatch({ type: "SET_VOICE_STATE", payload: "recording" });
-      backend.recordWithVad(stateRef.current.sessionToken ?? undefined, stateRef.current.sessionId ?? undefined).then((blob) => {
-        if (blob) {
-          dispatch({ type: "SET_VOICE_STATE", payload: "thinking" });
-          dispatch({
-            type: "APPEND_TRANSCRIPT",
-            payload: { id: nextTranscriptId(), role: "agent", text: "", timestamp: Date.now() },
-          });
-          const s = stateRef.current;
-          backend.runPipeline(blob, {
-            sessionId: s.sessionId ?? undefined,
-            authToken: s.sessionToken ?? undefined,
-            serverUrl: s.serverUrl || "http://127.0.0.1:4000",
-            thinkingTone: thinkingToneRef.current,
-          });
-        } else {
-          // No speech detected — return to wake listening or idle
-          dispatch({ type: "SET_VOICE_STATE", payload: wakeWord ? "wait" : "idle" });
-          restartWakeListenerRef.current();
-        }
-      });
-
-      if (noSpeechTimerRef.current) clearTimeout(noSpeechTimerRef.current);
-      noSpeechTimerRef.current = setTimeout(() => {
-        if (stateRef.current.voiceState === "recording") {
-          backend.abortRecording();
-          dispatch({ type: "SET_VOICE_STATE", payload: wakeWord ? "wait" : "idle" });
-          restartWakeListenerRef.current();
-        }
-      }, NO_SPEECH_TIMEOUT_MS);
-    }
-
-    // Clear no-speech timer if user started speaking
-    if (curr === "thinking" || curr === "speaking") {
-      if (noSpeechTimerRef.current) { clearTimeout(noSpeechTimerRef.current); noSpeechTimerRef.current = null; }
+      startRecordingRef.current();
     }
   }, [state.voiceState, wakeWord, dispatch]);
 
@@ -294,6 +276,7 @@ export function useVoicePipeline(): VoicePipelineAPI {
 
   // ── Public API ─────────────────────────────────────────
 
+  startRecordingRef.current = startRecording;
   function startRecording() {
     const backend = backendRef.current;
     if (!backend) return;
@@ -305,18 +288,15 @@ export function useVoicePipeline(): VoicePipelineAPI {
     countdownTimerRef.current = setInterval(() => {
       setSecsLeft((s) => Math.max(0, s - 1));
     }, 1000);
-    autoStopTimerRef.current = setTimeout(() => {
-      stopAndSend();
-    }, maxSecs * 1000);
 
-    backend.recordWithVad(stateRef.current.sessionToken ?? undefined, stateRef.current.sessionId ?? undefined).then((blob) => {
+    backend.recordWithVad(
+      stateRef.current.sessionToken ?? undefined,
+      stateRef.current.sessionId ?? undefined,
+      maxSecs * 1000,
+    ).then((blob) => {
       clearTimers();
       if (blob) {
         dispatch({ type: "SET_VOICE_STATE", payload: "thinking" });
-        dispatch({
-          type: "APPEND_TRANSCRIPT",
-          payload: { id: nextTranscriptId(), role: "agent", text: "", timestamp: Date.now() },
-        });
         const s = stateRef.current;
         backend.runPipeline(blob, {
           sessionId: s.sessionId ?? undefined,
@@ -333,12 +313,7 @@ export function useVoicePipeline(): VoicePipelineAPI {
 
   function stopAndSend() {
     clearTimers();
-    const backend = backendRef.current;
-    if (!backend) return;
-    // TODO: abortRecording resolves recordWithVad with null, so nothing is sent; let VAD finish instead.
-    backend.abortRecording();
-    dispatch({ type: "SET_VOICE_STATE", payload: wakeWord ? "wait" : "idle" });
-    restartWakeListenerRef.current();
+    backendRef.current?.finishRecording();
   }
 
   function abort() {

@@ -42,6 +42,7 @@ const SETTINGS_TOUR: Array<{ row: RegExp; label: string }> = [
 test.describe.configure({ mode: "serial" });
 
 test("Hub visual tour — light theme", async ({ page }) => {
+  test.slow(); // twenty screens, each settled and photographed
   await mockAllApiRoutes(page);
   await page.addInitScript(() => {
     localStorage.setItem("giap-section", "hub");
@@ -86,8 +87,8 @@ test("Hub visual tour — light theme", async ({ page }) => {
       const found = await page.locator(".setd").first().isVisible({ timeout: 4_000 }).catch(() => false);
       await page.screenshot({ path: `/tmp/hub-tour/light_${label}.png` });
       results.push({ label, ok: found, note: found ? "" : ".setd not visible" });
-      // Back to Settings root
-      const back = page.locator(".setd__back, [aria-label='Back'], button:has-text('Back')").first();
+      // Back to Settings root by the detail's own control: the shell bar's Back goes to the last page.
+      const back = page.locator(".setd__back").first();
       if (await back.count() > 0) await back.click();
       else await navigateTo(page, "Settings");
       await expect(page.locator(".set")).toBeVisible({ timeout: 4_000 });
