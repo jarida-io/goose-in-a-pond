@@ -1,7 +1,7 @@
 #!/bin/sh
 # Lets header pins 38 and 40 drive LEDs: the board boots them with their output stage off
 # (tristate), so a GPIO set high puts out no voltage. Compiles pond-leds-38-40.dts, adds a boot
-# entry "pondleds" (the first entry's APPEND plus the overlay) and makes it the default. The old
+# entry "pondleds" (the current default plus this overlay) and makes it the default. The old
 # default stays in the boot menu; see README.md to undo.
 #
 #   sudo scripts/jetson/pond-leds/install.sh
@@ -21,20 +21,35 @@ CONF=$BOOT/extlinux/extlinux.conf
 command -v dtc >/dev/null || { echo "dtc is missing: sudo apt install device-tree-compiler" >&2; exit 1; }
 if grep -q '^LABEL pondleds' "$CONF"; then echo "already installed"; exit 0; fi
 
+# One setting of the entry the board boots now, or nothing.
+booted() {
+  awk -v key="$1" '
+    $1 == "DEFAULT" { want = $2 }
+    $1 == "LABEL" { if (want == "") want = $2; on = ($2 == want) }
+    on && $1 == key { sub(/^[ \t]*[^ \t]+[ \t]+/, ""); print; exit }
+  ' "$CONF"
+}
+
+APPEND=$(booted APPEND)
+[ -n "$APPEND" ] || { echo "no APPEND line in the default entry of $CONF" >&2; exit 1; }
+LINUX=$(booted LINUX)
+FDT=$(booted FDT)
+INITRD=$(booted INITRD)
+OVERLAYS=$(booted OVERLAYS)
+
 dtc -q -@ -I dts -O dtb -o "$BOOT/$DTBO" "$HERE/pond-leds-38-40.dts"
 cp "$CONF" "$CONF.before-pondleds"
 
 # The bootloader reads these paths, so they name /boot whatever BOOT is.
-APPEND=$(grep -m1 '^[[:space:]]*APPEND' "$CONF")
 cat >>"$CONF" <<EOF
 
 LABEL pondleds
       MENU LABEL primary kernel + LEDs on pins 38/40
-      LINUX /boot/Image
-      FDT /boot/dtb/$DTB
-      INITRD /boot/initrd
-$APPEND
-      OVERLAYS /boot/$DTBO
+      LINUX ${LINUX:-/boot/Image}
+      FDT ${FDT:-/boot/dtb/$DTB}
+      INITRD ${INITRD:-/boot/initrd}
+      APPEND $APPEND
+      OVERLAYS ${OVERLAYS:+$OVERLAYS,}/boot/$DTBO
 EOF
 sed -i 's/^DEFAULT .*/DEFAULT pondleds/' "$CONF"
 

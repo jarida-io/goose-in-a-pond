@@ -48,7 +48,7 @@ host() {
   fake iw "case \"\$1 \$2\" in 'reg get') printf 'global\ncountry $1: DFS-UNSET\n' ;; esac"
   fake lsmod "printf 'Module Size Used\n$2 3272704 0\ncfg80211 765952 1\n'"
   if [ "$3" = yes ]; then fake dpkg "echo 'Status: install ok installed'"; else fake dpkg "exit 1"; fi
-  fake pactl "case \"\$*\" in 'list short modules') echo '25 module-bluetooth-policy' ;; esac"
+  fake pactl "case \"\$*\" in info) echo 'Server Name: pulseaudio' ;; 'list short modules') echo '25 module-bluetooth-policy' ;; esac"
   fake pgrep "echo '123 /usr/lib/bluetooth/bluetoothd -d --noplugin=audio,a2dp,avrcp'"
   fake systemctl ""
   fake apt-get ""
@@ -111,6 +111,23 @@ test_bluetooth_setup_installs_writes_and_restarts() {
   contains "$(cat "$(radio_bt_dropin_path)")" "ExecStart="
 }
 
+test_a_pipewire_host_keeps_its_sound_server() {
+  host KE rtl8822ce no
+  fake pactl "case \"\$*\" in info) echo 'Server Name: PulseAudio (on PipeWire 1.0.5)' ;; esac"
+  radio_install_bluetooth >/dev/null || return 1
+  lacks "$(cat "$W/calls")" "apt-get" || return 1
+  lacks "$(cat "$W/calls")" "load-module" || return 1
+  lacks "$(radio_doctor)" "WARN PulseAudio" || return 1
+}
+
+test_pipewire_is_known_by_its_package_when_no_server_answers() {
+  host KE rtl8822ce no
+  fake pactl "exit 1"
+  fake dpkg "[ \"\$2\" = pipewire-pulse ] && echo 'Status: install ok installed'"
+  radio_install_bluetooth >/dev/null || return 1
+  lacks "$(cat "$W/calls")" "apt-get"
+}
+
 test_a_hand_written_dropin_that_does_the_same_counts() {
   host KE rtl8822ce yes
   mkdir -p "$(dirname "$(radio_bt_dropin_path)")"
@@ -160,6 +177,8 @@ t "a driver that waits for a reboot is said to" test_a_driver_that_waits_for_a_r
 t "a country already set is left as it is" test_a_country_already_set_is_left_as_it_is
 t "a dry run changes nothing" test_dry_run_changes_nothing
 t "Bluetooth setup installs, writes and restarts" test_bluetooth_setup_installs_writes_and_restarts
+t "a PipeWire host keeps its sound server" test_a_pipewire_host_keeps_its_sound_server
+t "PipeWire is known by its package when no server answers" test_pipewire_is_known_by_its_package_when_no_server_answers
 t "a hand-written drop-in that does the same counts" test_a_hand_written_dropin_that_does_the_same_counts
 t "doctor warns on the world domain and missing audio" test_doctor_warns_on_the_world_domain_and_missing_audio
 t "a self-managed radio still on the world domain is caught" test_a_self_managed_radio_still_on_the_world_domain_is_caught

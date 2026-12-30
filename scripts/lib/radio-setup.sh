@@ -63,6 +63,18 @@ radio_bt_package_installed() {
   dpkg -s "$RADIO_BT_PACKAGE" 2>/dev/null | grep -q '^Status: install ok installed'
 }
 
+# True when PipeWire is this host's sound server. It carries Bluetooth audio itself, and apt would
+# remove its ALSA side to install RADIO_BT_PACKAGE. As root no server answers, so the package tells.
+radio_sound_is_pipewire() {
+  local server
+  server="$(pactl info 2>/dev/null | sed -n 's/^Server Name: //p')"
+  case "$server" in
+    *PipeWire*) return 0 ;;
+    "") dpkg -s pipewire-pulse 2>/dev/null | grep -q '^Status: install ok installed' ;;
+    *) return 1 ;;
+  esac
+}
+
 # True when the running PulseAudio has a Bluetooth module loaded.
 radio_bt_modules_loaded() {
   pactl list short modules 2>/dev/null | grep -q 'module-bluetooth-discover\|module-bluez5-discover'
@@ -118,7 +130,8 @@ radio_wifi_dropin_text() { # $1 = country, $2 = Realtek module or empty
 radio_doctor() {
   RADIO_DOCTOR_WARN=0; RADIO_DOCTOR_UNK=0
   if command -v bluetoothctl >/dev/null 2>&1; then
-    if radio_bt_package_installed; then ok "PulseAudio's Bluetooth modules are installed ($RADIO_BT_PACKAGE)"
+    if radio_sound_is_pipewire; then ok "PipeWire is the sound server; it carries Bluetooth audio itself"
+    elif radio_bt_package_installed; then ok "PulseAudio's Bluetooth modules are installed ($RADIO_BT_PACKAGE)"
     else
       warn "PulseAudio's Bluetooth modules are not installed: phones cannot play through the pond"
       note "fix: bash scripts/giap.sh radios   (sudo)"
@@ -134,7 +147,7 @@ radio_doctor() {
            ok "bluetoothd runs with its audio plugins"
          fi ;;
     esac
-    if command -v pactl >/dev/null 2>&1; then
+    if command -v pactl >/dev/null 2>&1 && ! radio_sound_is_pipewire; then
       if radio_bt_modules_loaded; then ok "PulseAudio has its Bluetooth modules loaded"
       else
         warn "PulseAudio has no Bluetooth module loaded"
@@ -177,7 +190,8 @@ radio_install_bluetooth() {
     info "no Bluetooth on this host; skipping Bluetooth audio"
     return 0
   fi
-  if radio_bt_package_installed; then ok "$RADIO_BT_PACKAGE already installed"
+  if radio_sound_is_pipewire; then ok "PipeWire is the sound server; it carries Bluetooth audio itself"
+  elif radio_bt_package_installed; then ok "$RADIO_BT_PACKAGE already installed"
   elif [ "${DRY_RUN:-false}" = true ]; then info "would run: apt-get install -y $RADIO_BT_PACKAGE"
   else
     info "installing $RADIO_BT_PACKAGE (sudo)"
@@ -204,7 +218,7 @@ radio_install_bluetooth() {
     rm -f "$work"
   fi
 
-  if command -v pactl >/dev/null 2>&1 && ! radio_bt_modules_loaded; then
+  if command -v pactl >/dev/null 2>&1 && ! radio_sound_is_pipewire && ! radio_bt_modules_loaded; then
     if [ "${DRY_RUN:-false}" = true ]; then info "would load module-bluetooth-policy and module-bluetooth-discover into PulseAudio"
     elif pactl load-module module-bluetooth-policy >/dev/null 2>&1 && pactl load-module module-bluetooth-discover >/dev/null 2>&1; then
       ok "PulseAudio's Bluetooth modules loaded (default.pa loads them at every start from now on)"

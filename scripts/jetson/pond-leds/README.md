@@ -14,8 +14,9 @@ sudo reboot
 ```
 
 The script compiles the overlay into `/boot/pond-leds-38-40.dtbo`, backs up
-`/boot/extlinux/extlinux.conf` to `extlinux.conf.before-pondleds`, and adds a boot entry `pondleds`
-that becomes the default. The old default stays in the 3-second boot menu, so a board that will not
+`/boot/extlinux/extlinux.conf` to `extlinux.conf.before-pondleds`, and adds a boot entry `pondleds`:
+the current default with this overlay added, so overlays set up earlier (a camera, SPI) stay. It
+becomes the default. The old default stays in the 3-second boot menu, so a board that will not
 boot can pick it there. `POND_LEDS_DTB` names another board's device tree in `/boot/dtb`.
 
 To undo:

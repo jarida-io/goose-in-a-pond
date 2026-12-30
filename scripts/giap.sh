@@ -2394,10 +2394,8 @@ action_reclaim_disk() {
   note "target/release is never touched here: deleting it costs a full rebuild (about 50 minutes on an Orin)"
 }
 
-# The processes that are pond-server itself, by process name: never a command line that only
-# mentions it. `pgrep -f pond-server` also matched `cargo build -p pond-server`, the compiler
-# building it, and an SSH shell whose command named it, so doctor reported three servers while a
-# build ran on the Orin (2026-12-17), and "stop stray processes" offered to kill the build.
+# The processes that are pond-server itself, by process name: `pgrep -f` would also match a running
+# build of it or an SSH shell that names it, and "stop stray processes" would offer to kill those.
 pond_server_pids() {
   pgrep -x pond-server 2>/dev/null | tr '\n' ' '
 }
