@@ -29,6 +29,8 @@ export function DashboardLinkNotice({ api, onLinked, pollMs = 5000 }: Props) {
   const [lapsed, setLapsed] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const linkedOnce = useRef(false);
+  // The pond remembers a request across a reload; `asked` does not.
+  const isWaiting = asked !== null || Boolean(link?.pending);
 
   const read = useCallback(async () => {
     try {
@@ -36,7 +38,7 @@ export function DashboardLinkNotice({ api, onLinked, pollMs = 5000 }: Props) {
       setLink(now);
       if (now.linked_to && !linkedOnce.current) {
         linkedOnce.current = true;
-        if (asked) onLinked();
+        if (isWaiting) onLinked();
       }
       return now;
     } catch (err) {
@@ -44,7 +46,7 @@ export function DashboardLinkNotice({ api, onLinked, pollMs = 5000 }: Props) {
       console.warn("Could not read whether this dashboard is linked (non-fatal):", err);
       return null;
     }
-  }, [api, asked, onLinked]);
+  }, [api, isWaiting, onLinked]);
 
   useEffect(() => {
     void read();
@@ -53,7 +55,7 @@ export function DashboardLinkNotice({ api, onLinked, pollMs = 5000 }: Props) {
   }, []);
 
   useEffect(() => {
-    if (!asked) return;
+    if (!isWaiting) return;
     const timer = setInterval(async () => {
       const now = await read();
       if (now && !now.linked_to && !now.pending) {
@@ -62,7 +64,7 @@ export function DashboardLinkNotice({ api, onLinked, pollMs = 5000 }: Props) {
       }
     }, pollMs);
     return () => clearInterval(timer);
-  }, [asked, pollMs, read]);
+  }, [isWaiting, pollMs, read]);
 
   if (!link || link.linked_to) return null;
 

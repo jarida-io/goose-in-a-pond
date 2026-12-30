@@ -52,6 +52,17 @@ describe("DashboardLinkNotice", () => {
     await waitFor(() => expect(screen.queryByText(/Asked Emmanuel/)).toBeNull());
   });
 
+  it("keeps watching a request made before the page was reloaded", async () => {
+    const onLinked = vi.fn();
+    const api = fakeApi([
+      { ...nobodys, pending: { request_id: "r1", profile_id: "emmanuel", name: "Emmanuel", expires_at: "x" } },
+      { ...nobodys, linked_to: { id: "emmanuel", name: "Emmanuel" }, members: [] },
+    ]);
+    render(<DashboardLinkNotice api={api} onLinked={onLinked} pollMs={10} />);
+    expect(await screen.findByText(/Asked Emmanuel/)).toBeTruthy();
+    await waitFor(() => expect(onLinked).toHaveBeenCalledTimes(1));
+  });
+
   it("says so when the member's phone could not be told", async () => {
     render(<DashboardLinkNotice api={fakeApi([nobodys], false)} onLinked={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "Arlene" }));
