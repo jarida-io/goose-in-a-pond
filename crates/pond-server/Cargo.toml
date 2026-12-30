@@ -223,7 +223,7 @@ pond-api = { workspace = true, features = ["test-support"] }
 tower = { workspace = true, features = ["util"] }
 wiremock   = { workspace = true }
 tempfile   = { workspace = true }
-tokio      = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio      = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }
 assert_cmd = { workspace = true }
 predicates = { workspace = true }
 indoc      = { workspace = true }

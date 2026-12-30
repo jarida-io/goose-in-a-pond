@@ -9,12 +9,18 @@
 //! is free, each one still playing goes back to the volume it had.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
+use async_trait::async_trait;
 use tokio::process::Command;
 use tokio::sync::watch;
 
 /// How loud ducked music plays, as a share of its own volume.
 pub const DUCKED_PERCENT: u32 = 25;
+
+/// How soon, and how often, music still lowered after the pond spoke is tried again.
+const RESTORE_AGAIN_AFTER: Duration = Duration::from_secs(2);
+const RESTORE_RETRIES: u32 = 30;
 
 /// The roles that are lowered: what a phone or a browser plays for listening.
 const DUCKED_ROLES: [&str; 2] = ["music", "video"];
@@ -101,17 +107,31 @@ async fn pactl(args: &[&str]) -> Result<String, String> {
     }
 }
 
-async fn set_volume(index: u32, percent: u32) -> Result<String, String> {
-    pactl(&[
-        "set-sink-input-volume",
-        &index.to_string(),
-        &format!("{percent}%"),
-    ])
-    .await
+/// The sound server's streams, as far as ducking needs them.
+#[async_trait]
+trait Mixer: Send + Sync {
+    async fn inputs(&self) -> Result<Vec<SinkInput>, String>;
+    async fn set_volume(&self, index: u32, percent: u32) -> Result<(), String>;
+}
+
+struct Pactl;
+
+#[async_trait]
+impl Mixer for Pactl {
+    async fn inputs(&self) -> Result<Vec<SinkInput>, String> {
+        Ok(parse_sink_inputs(&pactl(&["list", "sink-inputs"]).await?))
+    }
+
+    async fn set_volume(&self, index: u32, percent: u32) -> Result<(), String> {
+        let (index, percent) = (index.to_string(), format!("{percent}%"));
+        pactl(&["set-sink-input-volume", &index, &percent])
+            .await
+            .map(|_| ())
+    }
 }
 
 /// Follows the bus for the life of the pond. Stops, with a warning, where `pactl` is missing.
-pub fn spawn(mut held: watch::Receiver<bool>) {
+pub fn spawn(held: watch::Receiver<bool>) {
     tokio::spawn(async move {
         if let Err(error) = pactl(&["info"]).await {
             tracing::warn!(kind = "music_duck_unavailable", %error, "no PulseAudio here; music played through the pond is not lowered while it speaks");
@@ -122,69 +142,91 @@ pub fn spawn(mut held: watch::Receiver<bool>) {
             ducked_percent = DUCKED_PERCENT,
             "music played through the pond is lowered while it speaks"
         );
-        // index -> the volume it had before it was lowered
-        let mut lowered: HashMap<u32, u32> = HashMap::new();
-        loop {
-            if held.changed().await.is_err() {
-                return;
+        follow(held, Pactl).await;
+    });
+}
+
+async fn follow(mut held: watch::Receiver<bool>, mixer: impl Mixer) {
+    // index -> the volume it had before it was lowered
+    let mut lowered: HashMap<u32, u32> = HashMap::new();
+    let mut retries = 0;
+    loop {
+        let owed = !lowered.is_empty() && !*held.borrow() && retries < RESTORE_RETRIES;
+        tokio::select! {
+            changed = held.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                retries = 0;
             }
-            let speaking = *held.borrow_and_update();
-            let listing = match pactl(&["list", "sink-inputs"]).await {
-                Ok(listing) => listing,
-                Err(error) => {
-                    tracing::warn!(kind = "music_duck_failed", %error, speaking, "could not list PulseAudio streams");
-                    continue;
-                }
-            };
-            let inputs = parse_sink_inputs(&listing);
-            if speaking {
-                for input in inputs.iter().filter(|i| i.is_ducked()) {
-                    let (false, Some(volume)) =
-                        (lowered.contains_key(&input.index), input.volume_percent)
-                    else {
-                        continue;
-                    };
-                    let to = ducked_volume(volume);
-                    match set_volume(input.index, to).await {
-                        Ok(_) => {
-                            lowered.insert(input.index, volume);
-                            tracing::info!(kind = "music_ducked", index = input.index, role = ?input.role, media = ?input.media_name, from = volume, to, "lowered music while the pond speaks");
-                        }
-                        Err(error) => {
-                            tracing::warn!(kind = "music_duck_failed", index = input.index, %error, "could not lower a music stream")
-                        }
-                    }
-                }
-            } else {
-                for (index, volume) in lowered.drain() {
-                    if !inputs.iter().any(|i| i.index == index) {
-                        tracing::debug!(
-                            kind = "music_restore_gone",
-                            index,
-                            "a lowered stream ended before the pond finished"
-                        );
-                        continue;
-                    }
-                    match set_volume(index, volume).await {
-                        Ok(_) => tracing::info!(
-                            kind = "music_restored",
-                            index,
-                            volume,
-                            "music back to its volume"
-                        ),
-                        Err(error) => {
-                            tracing::warn!(kind = "music_restore_failed", index, volume, %error, "could not restore a music stream")
-                        }
-                    }
-                }
+            () = tokio::time::sleep(RESTORE_AGAIN_AFTER), if owed => retries += 1,
+        }
+        let speaking = *held.borrow_and_update();
+        let inputs = match mixer.inputs().await {
+            Ok(inputs) => inputs,
+            Err(error) => {
+                tracing::warn!(kind = "music_duck_failed", %error, speaking, "could not list PulseAudio streams");
+                continue;
+            }
+        };
+        if speaking {
+            lower(&mixer, &inputs, &mut lowered).await;
+        } else {
+            restore(&mixer, &inputs, &mut lowered).await;
+        }
+    }
+}
+
+async fn lower(mixer: &impl Mixer, inputs: &[SinkInput], lowered: &mut HashMap<u32, u32>) {
+    for input in inputs.iter().filter(|i| i.is_ducked()) {
+        let (false, Some(volume)) = (lowered.contains_key(&input.index), input.volume_percent)
+        else {
+            continue;
+        };
+        let to = ducked_volume(volume);
+        match mixer.set_volume(input.index, to).await {
+            Ok(()) => {
+                lowered.insert(input.index, volume);
+                tracing::info!(kind = "music_ducked", index = input.index, role = ?input.role, media = ?input.media_name, from = volume, to, "lowered music while the pond speaks");
+            }
+            Err(error) => {
+                tracing::warn!(kind = "music_duck_failed", index = input.index, %error, "could not lower a music stream")
             }
         }
-    });
+    }
+}
+
+/// Puts back every lowered stream; one that could not be is kept, to be tried again.
+async fn restore(mixer: &impl Mixer, inputs: &[SinkInput], lowered: &mut HashMap<u32, u32>) {
+    for (index, volume) in std::mem::take(lowered) {
+        if !inputs.iter().any(|i| i.index == index) {
+            tracing::debug!(
+                kind = "music_restore_gone",
+                index,
+                "a lowered stream ended before the pond finished"
+            );
+            continue;
+        }
+        match mixer.set_volume(index, volume).await {
+            Ok(()) => tracing::info!(
+                kind = "music_restored",
+                index,
+                volume,
+                "music back to its volume"
+            ),
+            Err(error) => {
+                lowered.insert(index, volume);
+                tracing::warn!(kind = "music_restore_failed", index, volume, %error, "could not restore a music stream")
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
 
     const LISTING: &str = "Sink Input #180
 	Driver: protocol-native.c
@@ -236,5 +278,63 @@ Sink Input #213
         assert_eq!(ducked_volume(80), 20);
         assert_eq!(ducked_volume(100), 25);
         assert_eq!(ducked_volume(2), 1);
+    }
+
+    /// One music stream, on a sound server that fails the calls it is told to.
+    #[derive(Default)]
+    struct Flaky {
+        volume: AtomicU32,
+        failing_lists: AtomicU32,
+        failing_sets: AtomicU32,
+    }
+
+    fn fails(left: &AtomicU32) -> bool {
+        left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+    }
+
+    #[async_trait]
+    impl Mixer for Arc<Flaky> {
+        async fn inputs(&self) -> Result<Vec<SinkInput>, String> {
+            if fails(&self.failing_lists) {
+                return Err("busy".into());
+            }
+            Ok(vec![SinkInput {
+                index: 212,
+                role: Some("music".into()),
+                application: None,
+                media_name: None,
+                volume_percent: Some(self.volume.load(Ordering::SeqCst)),
+            }])
+        }
+
+        async fn set_volume(&self, _index: u32, percent: u32) -> Result<(), String> {
+            if fails(&self.failing_sets) {
+                return Err("busy".into());
+            }
+            self.volume.store(percent, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn music_comes_back_after_a_failed_call_as_speech_ends() {
+        let mixer = Arc::new(Flaky::default());
+        mixer.volume.store(80, Ordering::SeqCst);
+        let (speaks, held) = watch::channel(false);
+        tokio::spawn(follow(held, mixer.clone()));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+
+        speaks.send(true).unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(mixer.volume.load(Ordering::SeqCst), 20);
+
+        mixer.failing_lists.store(1, Ordering::SeqCst);
+        mixer.failing_sets.store(1, Ordering::SeqCst);
+        speaks.send(false).unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(mixer.volume.load(Ordering::SeqCst), 20, "both calls failed");
+        tokio::time::sleep(RESTORE_AGAIN_AFTER * 3).await;
+        assert_eq!(mixer.volume.load(Ordering::SeqCst), 80);
     }
 }
