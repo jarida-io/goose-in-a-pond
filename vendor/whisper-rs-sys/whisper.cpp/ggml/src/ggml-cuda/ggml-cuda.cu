@@ -543,6 +543,28 @@ static std::mutex ggml_cuda_lock;
 static std::condition_variable ggml_cuda_lock_cv;
 static std::atomic<int> ggml_cuda_lock_counter;
 
+// Pond: cublasDestroy synchronizes the device, which breaks a graph the process's other GGML is
+// capturing, and the lock above cannot see that capture. An idle handle waits here to be reused.
+static std::mutex ggml_cuda_idle_cublas_lock;
+static std::vector<cublasHandle_t> ggml_cuda_idle_cublas[GGML_CUDA_MAX_DEVICES];
+
+static cublasHandle_t ggml_cuda_take_idle_cublas(int device) {
+    std::lock_guard<std::mutex> lock(ggml_cuda_idle_cublas_lock);
+    std::vector<cublasHandle_t> & idle = ggml_cuda_idle_cublas[device];
+    if (idle.empty()) {
+        return nullptr;
+    }
+    cublasHandle_t handle = idle.back();
+    idle.pop_back();
+    return handle;
+}
+
+static void ggml_cuda_keep_idle_cublas(int device, cublasHandle_t handle) {
+    CUBLAS_CHECK(cublasSetStream(handle, nullptr)); // its stream goes with the backend
+    std::lock_guard<std::mutex> lock(ggml_cuda_idle_cublas_lock);
+    ggml_cuda_idle_cublas[device].push_back(handle);
+}
+
 ggml_backend_cuda_context::~ggml_backend_cuda_context() {
     std::unique_lock<std::mutex> lock(ggml_cuda_lock);
     ggml_cuda_lock_cv.wait(lock, []{ return ggml_cuda_lock_counter.load(std::memory_order_relaxed) == 0; });
@@ -551,13 +573,13 @@ ggml_backend_cuda_context::~ggml_backend_cuda_context() {
         CUDA_CHECK(cudaEventDestroy(copy_event));
     }
     for (int i = 0; i < GGML_CUDA_MAX_DEVICES; ++i) {
+        if (cublas_handles[i] != nullptr) {
+            ggml_cuda_keep_idle_cublas(i, cublas_handles[i]);
+        }
         for (int j = 0; j < GGML_CUDA_MAX_STREAMS; ++j) {
             if (streams[i][j] != nullptr) {
                 CUDA_CHECK(cudaStreamDestroy(streams[i][j]));
             }
-        }
-        if (cublas_handles[i] != nullptr) {
-            CUBLAS_CHECK(cublasDestroy(cublas_handles[i]));
         }
     }
 }
@@ -4896,6 +4918,7 @@ ggml_backend_t ggml_backend_cuda_init(int device) {
         GGML_LOG_ERROR("%s: failed to allocate context\n", __func__);
         return nullptr;
     }
+    ctx->cublas_handles[device] = ggml_cuda_take_idle_cublas(device);
 
     ggml_backend_t cuda_backend = new ggml_backend {
         /* .guid    = */ ggml_backend_cuda_guid(),
