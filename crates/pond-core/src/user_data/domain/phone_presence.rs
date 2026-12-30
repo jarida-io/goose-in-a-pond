@@ -187,16 +187,16 @@ mod tests {
 
     fn paired() -> Vec<(String, String)> {
         vec![
-            ("70:4E:E0:F4:2E:EC".into(), "Emmanuel's A57".into()),
-            ("0F:A1:83:99:64:30".into(), "Beat Pro".into()),
+            ("AA:BB:CC:00:04:EC".into(), "Brian's A57".into()),
+            ("AA:BB:CC:00:02:30".into(), "Beat Pro".into()),
         ]
     }
 
     #[test]
     fn a_phone_is_matched_by_its_name_whatever_the_case() {
         assert_eq!(
-            match_bluetooth_name(" emmanuel's a57 ", &paired()),
-            Ok("70:4E:E0:F4:2E:EC".to_string())
+            match_bluetooth_name(" brian's a57 ", &paired()),
+            Ok("AA:BB:CC:00:04:EC".to_string())
         );
         assert_eq!(
             match_bluetooth_name("Pixel 8", &paired()),
@@ -211,9 +211,9 @@ mod tests {
     #[test]
     fn two_devices_with_the_phones_name_are_refused_not_guessed() {
         let mut twins = paired();
-        twins.push(("AA:BB:CC:DD:EE:FF".into(), "Emmanuel's A57".into()));
+        twins.push(("AA:BB:CC:DD:EE:FF".into(), "Brian's A57".into()));
         assert_eq!(
-            match_bluetooth_name("Emmanuel's A57", &twins),
+            match_bluetooth_name("Brian's A57", &twins),
             Err(NameMatch::Ambiguous)
         );
     }

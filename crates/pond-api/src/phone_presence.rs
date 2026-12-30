@@ -315,15 +315,12 @@ mod tests {
     #[test]
     fn the_paired_list_yields_addresses_with_their_names() {
         let list =
-            "Device 70:4E:E0:F4:2E:EC Emmanuel's A57\nDevice 0F:A1:83:99:64:30 Beat Pro\nnoise\n";
+            "Device AA:BB:CC:00:04:EC Brian's A57\nDevice AA:BB:CC:00:02:30 Beat Pro\nnoise\n";
         assert_eq!(
             parse_paired_named(list),
             [
-                (
-                    "70:4E:E0:F4:2E:EC".to_string(),
-                    "Emmanuel's A57".to_string()
-                ),
-                ("0F:A1:83:99:64:30".to_string(), "Beat Pro".to_string()),
+                ("AA:BB:CC:00:04:EC".to_string(), "Brian's A57".to_string()),
+                ("AA:BB:CC:00:02:30".to_string(), "Beat Pro".to_string()),
             ]
         );
     }

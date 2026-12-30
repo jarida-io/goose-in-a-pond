@@ -112,7 +112,7 @@ mod tests {
         let db = Database::init(tmp.path()).await.unwrap();
         let member = SqliteProfileRepository::new(db.system.clone())
             .create(CreateProfileRequest {
-                display_name: "Emmanuel".to_string(),
+                display_name: "Brian".to_string(),
                 avatar_emoji: "E".to_string(),
             })
             .await
@@ -120,7 +120,7 @@ mod tests {
             .id;
         sqlx::query(
             "INSERT INTO devices (id, name, device_type, created_at, updated_at) \
-             VALUES ('phone-1', 'Emmanuel''s A57', 'mobile', datetime('now'), datetime('now'))",
+             VALUES ('phone-1', 'Brian''s A57', 'mobile', datetime('now'), datetime('now'))",
         )
         .execute(&db.system)
         .await
@@ -138,7 +138,7 @@ mod tests {
             device_id: "phone-1".into(),
             profile_id: member.into(),
             bluetooth_address: address.into(),
-            bluetooth_name: "Emmanuel's A57".into(),
+            bluetooth_name: "Brian's A57".into(),
             linked_at: Utc::now(),
         }
     }
@@ -147,16 +147,16 @@ mod tests {
     async fn a_link_is_stored_replaced_and_removed() {
         let (links, member, _, _tmp) = setup().await;
         links
-            .link(&link(&member, "70:4E:E0:F4:2E:EC"))
+            .link(&link(&member, "AA:BB:CC:00:04:EC"))
             .await
             .unwrap();
         links
-            .link(&link(&member, "70:4E:E0:F4:2E:ED"))
+            .link(&link(&member, "AA:BB:CC:00:04:ED"))
             .await
             .unwrap();
         let all = links.links().await.unwrap();
         assert_eq!(all.len(), 1);
-        assert_eq!(all[0].bluetooth_address, "70:4E:E0:F4:2E:ED");
+        assert_eq!(all[0].bluetooth_address, "AA:BB:CC:00:04:ED");
         assert_eq!(
             links.link_for("phone-1").await.unwrap(),
             Some(all[0].clone())
@@ -208,7 +208,7 @@ mod tests {
     async fn removing_the_phone_removes_its_link() {
         let (links, member, pool, _tmp) = setup().await;
         links
-            .link(&link(&member, "70:4E:E0:F4:2E:EC"))
+            .link(&link(&member, "AA:BB:CC:00:04:EC"))
             .await
             .unwrap();
         sqlx::query("DELETE FROM devices WHERE id = 'phone-1'")

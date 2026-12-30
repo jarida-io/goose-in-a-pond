@@ -241,7 +241,7 @@ Sink Input #212
 	Sink: 0
 	Volume: front-left: 52429 /  80% / -5.81 dB,   front-right: 52429 /  80% / -5.81 dB
 	Properties:
-		media.name = \"Loopback from Emmanuel's A57\"
+		media.name = \"Loopback from Brian's A57\"
 		media.role = \"music\"
 Sink Input #213
 	Volume: mono: 65536 / 100% / 0.00 dB
@@ -258,7 +258,7 @@ Sink Input #213
         assert_eq!(inputs[1].volume_percent, Some(80));
         assert_eq!(
             inputs[1].media_name.as_deref(),
-            Some("Loopback from Emmanuel's A57")
+            Some("Loopback from Brian's A57")
         );
         assert_eq!(inputs[2].volume_percent, Some(100));
     }

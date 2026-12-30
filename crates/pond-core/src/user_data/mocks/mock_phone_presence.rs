@@ -56,8 +56,8 @@ mod tests {
         PhoneLink {
             device_id: device.into(),
             profile_id: "member".into(),
-            bluetooth_address: "70:4E:E0:F4:2E:EC".into(),
-            bluetooth_name: "Emmanuel's A57".into(),
+            bluetooth_address: "AA:BB:CC:00:04:EC".into(),
+            bluetooth_name: "Brian's A57".into(),
             linked_at: Utc::now(),
         }
     }
