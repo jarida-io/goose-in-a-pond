@@ -393,6 +393,9 @@ impl VisionSupervisor {
     async fn run_slot(&self, slot: CameraSlot) {
         let main = slot == CameraSlot::Main;
         let mut backoff = self.timing.backoff_min;
+        // A change can land as a retry wait ends, where nothing watches for it: the next pass
+        // settles the capture it stopped.
+        let mut open: Option<CaptureSpec> = None;
 
         loop {
             let Some(settings) = self.read_settings().await else {
@@ -400,6 +403,11 @@ impl VisionSupervisor {
                 continue;
             };
             let desired = self.desired_for(&settings, &slot);
+            if let Some(spec) = open.take() {
+                if let Some(change) = capture_change(&spec, &desired) {
+                    self.log_change(&spec, change);
+                }
+            }
             let spec = match desired {
                 DesiredCapture::Capture(spec) => spec,
                 idle => {
@@ -440,7 +448,10 @@ impl VisionSupervisor {
                     }
                     match self.wait_out(backoff, &spec, &slot).await {
                         Some(change) => self.log_change(&spec, change),
-                        None => backoff = (backoff * 2).min(self.timing.backoff_max),
+                        None => {
+                            backoff = (backoff * 2).min(self.timing.backoff_max);
+                            open = Some(spec);
+                        }
                     }
                     continue;
                 }
@@ -496,8 +507,12 @@ impl VisionSupervisor {
                     }
                     match self.wait_out(backoff, &spec, &slot).await {
                         Some(change) => self.log_change(&spec, change),
-                        None if !produced => backoff = (backoff * 2).min(self.timing.backoff_max),
-                        None => {}
+                        None => {
+                            if !produced {
+                                backoff = (backoff * 2).min(self.timing.backoff_max);
+                            }
+                            open = Some(spec);
+                        }
                     }
                 }
             }
@@ -1082,6 +1097,56 @@ mod tests {
             registry.status().state == VisionState::Off
         })
         .await;
+        task.abort();
+    }
+
+    /// A stream that dies after each frame.
+    struct OneFrameSource(bool);
+
+    #[async_trait]
+    impl FrameSource for OneFrameSource {
+        async fn next_frame(&mut self) -> anyhow::Result<Option<CapturedFrame>> {
+            if std::mem::replace(&mut self.0, true) {
+                return Ok(None);
+            }
+            EndlessSource.next_frame().await
+        }
+    }
+
+    #[tokio::test]
+    async fn consent_withdrawn_as_a_retry_wait_ends_still_clears_the_last_picture() {
+        let settings = Arc::new(MockSettingsRepository::new());
+        settings.update(&enabled()).await.unwrap();
+        let registry = LiveCameraRegistry::new();
+        let supervisor = VisionSupervisor::new(
+            settings.clone(),
+            Arc::new(MockCameraStorage::new()),
+            Arc::new(InProcessEventBus::new()),
+            registry.clone(),
+        )
+        .with_timing(SupervisorTiming {
+            poll: Duration::from_secs(3600),
+            ..fast()
+        })
+        .with_source_opener(Arc::new(|_| {
+            open_as(OneFrameSource(false), CapturePath::Software)
+        }));
+        let task = tokio::spawn(supervisor.run());
+        wait_until("a picture", || !registry.active_cameras().is_empty()).await;
+
+        // Not announced, so only the end of a retry wait can notice it.
+        settings
+            .update(&Settings {
+                cameras_enabled: false,
+                ..enabled()
+            })
+            .await
+            .unwrap();
+        wait_until("consent off", || {
+            registry.status().state == VisionState::ConsentOff
+        })
+        .await;
+        assert!(registry.active_cameras().is_empty());
         task.abort();
     }
 
