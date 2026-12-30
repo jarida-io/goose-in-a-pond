@@ -628,7 +628,7 @@ A member links their own phone so the pond knows when they are home (`docs/devel
 | Method | Path | Auth | Also | Summary |
 |---|---|---|---|---|
 | GET | /presence/phone | token | | `{linked}`, and when linked `{bluetooth_name, bluetooth_address, home, last_seen, linked_at}` |
-| POST | /presence/phone | token | | `{device_name}`: link this phone to the paired Bluetooth device of that name. 409 `phone_not_paired`, `phone_name_ambiguous` or `device_has_no_member`; 503 `bluetooth_unavailable` |
+| POST | /presence/phone | token | | `{device_name}`: link this phone to the paired Bluetooth device of that name. 409 `phone_not_paired`, `phone_name_ambiguous` (also when it may be another member's phone) or `device_has_no_member`; 503 `bluetooth_unavailable` |
 | DELETE | /presence/phone | token | | Unlink this phone |
 
 ### Mesh
@@ -1126,11 +1126,11 @@ All chat history lives in `pond_system.db`.
 | `GET /sessions` | `?surface=here,goose` (optional) | `{sessions: [{id, title, preview, message_count, total_prompt_tokens, total_completion_tokens, model_name, surface, started_here, created_at, updated_at}]}` |
 | `PATCH /sessions/{session_id}` | `{title}` | `{session_id, title}` |
 | `DELETE /sessions/{session_id}` | | `204`, also for a missing session |
-| `GET /sessions/{session_id}/messages` | `?limit=` (default 100, max 500), `?offset=` | `{messages: [...]}`. Without `offset`, the newest `limit`; with it, oldest-first from `offset`. A corrected reply carries `correction: {text, lesson?}`; `lesson` is absent once Goose no longer keeps it |
+| `GET /sessions/{session_id}/messages` | `?limit=` (default 100, max 500), `?offset=` | `{messages: [...]}`. Without `offset`, the newest `limit`; with it, oldest-first from `offset`. A corrected reply carries `correction: {text, lesson?}`; `lesson` is absent once Goose no longer keeps it, or when Goose already knew it |
 | `DELETE /sessions/{session_id}/messages/{message_id}` | | `204`; the client then resubmits |
 | `PUT .../messages/{message_id}/feedback` | `{liked: true \| false \| null}` | `204`, recording the calling member; `404` for another member's conversation |
 | `PUT .../messages/{message_id}/correction` | `{text}` | `{correction: {text, lesson: {id, text}}}`. Also a down vote; replaces an earlier correction and its lesson. `400` for empty text, `422` for anything but Goose's reply, `404` for another member's conversation |
-| `DELETE .../messages/{message_id}/correction` | | `204`; the lesson goes, the vote stays |
+| `DELETE .../messages/{message_id}/correction` | | `204`; the lesson the correction added goes, the vote stays |
 | `POST .../messages/{message_id}/offer` | `{take: bool}` | `{state: "done" \| "dismissed", prompt}`; `prompt` is what to send as the member's own turn, `null` when passed over. `409` with `state` once answered, `404` for a message with no offer |
 | `GET /sessions/{session_id}/attachments/{attachment_id}` | | Raw bytes, `Content-Type`, `Cache-Control: private, max-age=31536000, immutable`; `404` if the attachment is not this session's |
 | `POST /sessions/{session_id}/compact` | | `200` with `status` and `reason`; `404` only for an unknown session |
@@ -1493,7 +1493,9 @@ entry with no `id` or `url`, a repeated `id` or the main camera's `id` is droppe
 `vision_enabled` govern every camera; one removed from the list stops within a settings poll. The
 vision status (`GET /api/v1/vision/status`) still describes the main camera only; each extra
 camera's `live` is in `GET /api/v1/vision/config`, whose `url` has any password removed. Set the
-list with `PUT /api/v1/vision/config` `{"vision_extra_cameras": [...]}`, which replaces it whole.
+list with `PUT /api/v1/vision/config` `{"vision_extra_cameras": [...]}`, which replaces it whole. A
+`url` sent back as it was shown keeps the stored password, and a camera sent without `audio_url` or
+`listen_for_deliveries` keeps what it had.
 
 **A delivery heard at the door** (`doorstep_ear.rs`). Each camera has its own ear: the main
 camera's while `vision_listen_for_deliveries` is on, an extra camera's while its

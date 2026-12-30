@@ -46,6 +46,6 @@ describe("LearntLine", () => {
 
   it("says when the lesson is no longer kept", () => {
     render(<LearntLine correction={{ text: "the bedroom one" }} onUndo={vi.fn()} />);
-    expect(screen.getByText("You said: the bedroom one. Goose no longer keeps this lesson.")).toBeTruthy();
+    expect(screen.getByText("You said: the bedroom one. This reply has no lesson of its own.")).toBeTruthy();
   });
 });

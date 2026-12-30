@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use pond_core::models::domain::message::Role;
 use pond_core::security::ports::policy::Principal;
 use pond_core::shared::domain::agent_note::{lesson_from_correction, tidy, NoteKind};
-use pond_core::shared::services::agent_notes::keep_note;
+use pond_core::shared::services::agent_notes::{keep_note, Kept};
 use pond_core::user_data::domain::profile::ProfileScope;
 use pond_core::user_data::domain::session::{KeptLesson, ReplyCorrection, SessionMessage};
 use pond_core::user_data::ports::session_storage::SessionStorageError;
@@ -148,6 +148,11 @@ async fn correct(
     )
     .await
     .map_err(server_error)?;
+    // Undo removes the lesson stored here, so one Goose already had is never this reply's.
+    let own_lesson = match &kept {
+        Kept::Added(id) => Some(id.as_str()),
+        Kept::Already(_) => None,
+    };
     let by = caller_member(&state, principal.as_ref()).await.ok();
     state
         .session_storage
@@ -155,7 +160,7 @@ async fn correct(
             &session_id,
             &message_id,
             Some(&text),
-            Some(kept.id()),
+            own_lesson,
             by.as_deref(),
         )
         .await

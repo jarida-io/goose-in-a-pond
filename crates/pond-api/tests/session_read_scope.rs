@@ -416,6 +416,28 @@ async fn a_correction_becomes_a_lesson_the_member_can_see_and_undo() {
 }
 
 #[tokio::test]
+async fn undoing_a_correction_leaves_a_lesson_goose_already_had() {
+    let p = pond().await;
+    let uri = |message: &str| {
+        format!("/api/v1/sessions/shared-chat/messages/shared-chat-{message}/correction")
+    };
+    let text = Some(serde_json::json!({"text": "the bins go out on Thursday"}));
+    let (_, body) = send(&p, "otieno-token", "PUT", &uri("m2"), text.clone()).await;
+    let known = json_of(&body)["correction"]["lesson"]["id"].clone();
+    p.storage
+        .set_message_correction("shared-chat", "shared-chat-m2", None, None, None)
+        .await
+        .unwrap();
+
+    let (status, body) = send(&p, "otieno-token", "PUT", &uri("m2"), text).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(json_of(&body)["correction"]["lesson"]["id"], known);
+    let (status, _) = send(&p, "otieno-token", "DELETE", &uri("m2"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(lessons(&p, "otieno-token").await.len(), 1);
+}
+
+#[tokio::test]
 async fn a_lesson_removed_from_the_notes_list_shows_as_gone_on_the_reply() {
     let p = pond().await;
     let uri = "/api/v1/sessions/amina-chat/messages/amina-chat-m2/correction";

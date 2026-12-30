@@ -86,7 +86,7 @@ export function LearntLine({
       <span className="ch-correction__note">
         {correction.lesson
           ? `Goose learnt: ${correction.lesson.text}`
-          : `You said: ${correction.text}. Goose no longer keeps this lesson.`}
+          : `You said: ${correction.text}. This reply has no lesson of its own.`}
       </span>
       <button type="button" className="turn-limit__btn" disabled={undoing} onClick={() => void undo()}>
         Undo

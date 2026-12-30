@@ -1796,7 +1796,7 @@ export interface SessionMessage {
   note?: MessageNote;
 }
 
-/** A correction of a reply, and the lesson Goose kept from it; `lesson` is absent once it is gone. */
+/** A correction of a reply, and the lesson Goose kept from it; `lesson` is absent once it is gone, or if Goose already knew it. */
 export interface ReplyCorrection {
   text: string;
   lesson?: { id: string; text: string };
