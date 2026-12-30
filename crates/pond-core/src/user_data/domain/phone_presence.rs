@@ -286,10 +286,7 @@ mod tests {
         let p = phone("p", "brian");
         t.observe(&p, true, at(0));
         assert_eq!(t.keep_only(std::slice::from_ref(&p)), []);
-        assert_eq!(
-            t.keep_only(&[]),
-            [("p".to_string(), "brian".to_string())]
-        );
+        assert_eq!(t.keep_only(&[]), [("p".to_string(), "brian".to_string())]);
         assert_eq!(t.keep_only(&[]), []);
         assert_eq!(t.status("p"), (false, None));
     }
