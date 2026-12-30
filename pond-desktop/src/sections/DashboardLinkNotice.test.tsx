@@ -12,8 +12,8 @@ const nobodys: DashboardLink = {
   linked_to: null,
   pending: null,
   members: [
-    { id: "emmanuel", name: "Emmanuel" },
-    { id: "arlene", name: "Arlene" },
+    { id: "brian", name: "Brian" },
+    { id: "halima", name: "Halima" },
   ],
 };
 
@@ -32,7 +32,7 @@ function fakeApi(states: DashboardLink[], delivered = true): DashboardLinkApi & 
 
 describe("DashboardLinkNotice", () => {
   it("says nothing on a dashboard that is already someone's", async () => {
-    const api = fakeApi([{ ...nobodys, linked_to: { id: "emmanuel", name: "Emmanuel" }, members: [] }]);
+    const api = fakeApi([{ ...nobodys, linked_to: { id: "brian", name: "Brian" }, members: [] }]);
     const { container } = render(<DashboardLinkNotice api={api} onLinked={() => {}} />);
     await waitFor(() => expect(container.innerHTML).toBe(""));
   });
@@ -41,15 +41,15 @@ describe("DashboardLinkNotice", () => {
     const onLinked = vi.fn();
     const api = fakeApi([
       nobodys,
-      { ...nobodys, pending: { request_id: "r1", profile_id: "emmanuel", name: "Emmanuel", expires_at: "x" } },
-      { ...nobodys, linked_to: { id: "emmanuel", name: "Emmanuel" }, members: [] },
+      { ...nobodys, pending: { request_id: "r1", profile_id: "brian", name: "Brian", expires_at: "x" } },
+      { ...nobodys, linked_to: { id: "brian", name: "Brian" }, members: [] },
     ]);
     render(<DashboardLinkNotice api={api} onLinked={onLinked} pollMs={10} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Emmanuel" }));
-    expect(await screen.findByText(/Asked Emmanuel\. Approve it on Emmanuel's phone/)).toBeTruthy();
-    expect(api.asked).toEqual(["emmanuel"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Brian" }));
+    expect(await screen.findByText(/Asked Brian\. Approve it on Brian's phone/)).toBeTruthy();
+    expect(api.asked).toEqual(["brian"]);
     await waitFor(() => expect(onLinked).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.queryByText(/Asked Emmanuel/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Asked Brian/)).toBeNull());
   });
 
   it("keeps watching a request made before the page was reloaded", async () => {
@@ -65,16 +65,16 @@ describe("DashboardLinkNotice", () => {
 
   it("says so when the member's phone could not be told", async () => {
     render(<DashboardLinkNotice api={fakeApi([nobodys], false)} onLinked={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Arlene" }));
-    expect(await screen.findByText("Arlene's phone could not be told. Open Devices on it to approve.")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Halima" }));
+    expect(await screen.findByText("Halima's phone could not be told. Open Devices on it to approve.")).toBeTruthy();
   });
 
   it("offers the members again when the request lapses unanswered", async () => {
     const api = fakeApi([nobodys]);
     render(<DashboardLinkNotice api={api} onLinked={() => {}} pollMs={10} />);
-    const emmanuel = await screen.findByRole("button", { name: "Emmanuel" });
+    const brian = await screen.findByRole("button", { name: "Brian" });
     await act(async () => {
-      fireEvent.click(emmanuel);
+      fireEvent.click(brian);
     });
     expect(await screen.findByText("That was not approved in time. Ask again:")).toBeTruthy();
   });

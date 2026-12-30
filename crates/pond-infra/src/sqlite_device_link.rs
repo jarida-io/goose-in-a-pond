@@ -137,7 +137,7 @@ mod tests {
         let db = Database::init(tmp.path()).await.unwrap();
         let member = SqliteProfileRepository::new(db.system.clone())
             .create(CreateProfileRequest {
-                display_name: "Emmanuel".to_string(),
+                display_name: "Brian".to_string(),
                 avatar_emoji: "E".to_string(),
             })
             .await

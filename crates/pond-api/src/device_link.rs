@@ -390,7 +390,7 @@ mod tests {
             "r1".into(),
             "pond-desktop-df03baaa".into(),
             "Pond dashboard".into(),
-            "emmanuel".into(),
+            "brian".into(),
             Utc::now(),
         );
         let notice = link_notice(&request);

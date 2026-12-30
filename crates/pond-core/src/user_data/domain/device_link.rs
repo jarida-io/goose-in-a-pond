@@ -105,7 +105,7 @@ mod tests {
             "r1".into(),
             "pond-desktop-c6fb8577".into(),
             "Pond dashboard".into(),
-            "emmanuel".into(),
+            "brian".into(),
             now,
         );
         assert!(request.is_open(now + Duration::minutes(9)));
@@ -114,14 +114,14 @@ mod tests {
 
     #[test]
     fn only_the_member_or_the_main_member_answers() {
-        assert!(may_answer("emmanuel", Some("emmanuel"), None));
+        assert!(may_answer("brian", Some("brian"), None));
         assert!(
-            may_answer("arlene", Some("emmanuel"), Some("emmanuel")),
+            may_answer("halima", Some("brian"), Some("brian")),
             "the main member"
         );
-        assert!(!may_answer("emmanuel", Some("arlene"), Some("emmanuel")));
+        assert!(!may_answer("brian", Some("halima"), Some("brian")));
         assert!(
-            !may_answer("emmanuel", None, Some("emmanuel")),
+            !may_answer("brian", None, Some("brian")),
             "an unattributed device, the asking dashboard included, never answers"
         );
     }
@@ -136,13 +136,13 @@ mod tests {
         };
         let rows = [
             row("new", None, Some("2026-12-17T00:59:00Z")),
-            row("old", Some("emmanuel"), Some("2026-12-01T10:00:00Z")),
-            row("in-use", Some("emmanuel"), Some("2026-12-16T06:38:02Z")),
-            row("never-seen", Some("emmanuel"), None),
-            row("arlenes", Some("arlene"), Some("2026-11-01T10:00:00Z")),
+            row("old", Some("brian"), Some("2026-12-01T10:00:00Z")),
+            row("in-use", Some("brian"), Some("2026-12-16T06:38:02Z")),
+            row("never-seen", Some("brian"), None),
+            row("halimas", Some("halima"), Some("2026-11-01T10:00:00Z")),
         ];
         assert_eq!(
-            dashboards_to_retire(&rows, "new", "emmanuel", now),
+            dashboards_to_retire(&rows, "new", "brian", now),
             vec!["old".to_string(), "never-seen".to_string()]
         );
     }

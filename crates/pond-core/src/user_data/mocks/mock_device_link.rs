@@ -73,7 +73,7 @@ mod tests {
             id.into(),
             device.into(),
             "Pond dashboard".into(),
-            "emmanuel".into(),
+            "brian".into(),
             now,
         )
     }
