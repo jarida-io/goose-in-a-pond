@@ -554,7 +554,7 @@ async fn speak(
         });
     let text = speech::speaker_reading(&digest, name.as_deref());
     tokio::spawn(async move {
-        if let Err(e) = speaker.announce(&text).await {
+        if let Err(e) = speaker.read_out(&text).await {
             tracing::warn!(target: "giap::trace", kind = "news_speak_failed", error = %e);
         }
     });
