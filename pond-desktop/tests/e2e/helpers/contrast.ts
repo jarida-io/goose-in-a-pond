@@ -25,6 +25,8 @@ function parse(css: string): Rgba {
  */
 export async function contrastOf(el: Locator): Promise<number> {
   const { color, backgrounds } = await el.evaluate((node) => {
+    // Mid-fade a colour computes to oklab(), and the resting colour is the one a person reads.
+    for (const a of node.getAnimations()) if (a instanceof CSSTransition) a.finish();
     const layers: string[] = [];
     for (let e: Element | null = node; e; e = e.parentElement) {
       layers.push(getComputedStyle(e).backgroundColor);
