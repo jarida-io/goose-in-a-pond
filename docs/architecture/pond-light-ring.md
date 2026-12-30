@@ -14,15 +14,15 @@ Highest first; the ring shows the first that holds (`pond_core::network::service
 | Resetting | a factory reset is under way | amber, breathing once a second |
 | Pairing code | for 2 minutes after a spoken code is issued, or until a Wi-Fi join starts | the dial, below |
 | Joining Wi-Fi | a join, over Bluetooth or HTTPS, is in progress | one purple LED going round once a second |
-| Ready | for 30 s after a join succeeds or the pond stops advertising for setup | solid purple, then dark |
-| Waiting for setup | the pond advertises over Bluetooth (unclaimed, or no network) | purple, breathing every 3 s |
+| Ready | for 30 s after a join succeeds or the pond stops waiting for setup | solid purple, then dark |
+| Waiting for setup | the pond advertises over Bluetooth and is unclaimed or has no network | purple, breathing every 3 s |
 | Off | otherwise | dark |
 
 After a reset the pond is unclaimed again, so it advertises and the ring goes back to waiting.
 
-The ring is fed by wrapping three ports setup already goes through (`crates/pond-server/src/light_ring.rs`):
-the BLE peripheral's `advertise`, the Wi-Fi station's `join`, and the code announcer; a factory
-reset reports through `InMemoryFactoryResetProgress::on_running`. The setup channel and the HTTPS
+The ring is fed by wrapping two ports setup already goes through (`crates/pond-server/src/light_ring.rs`):
+the Wi-Fi station's `join` and the code announcer. The advertising controller tells it whether the
+pond waits for setup, because a set-up pond advertises too; a factory reset reports through `InMemoryFactoryResetProgress::on_running`. The setup channel and the HTTPS
 routes are unchanged. A pond whose Bluetooth cannot start never advertises,
 so its ring never shows waiting.
 

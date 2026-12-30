@@ -1,15 +1,14 @@
 //! The light ring (`docs/architecture/pond-light-ring.md`), fed by wrapping the ports setup already
-//! goes through: the BLE peripheral says when a phone can find the pond, the Wi-Fi station when
-//! it joins, and the code announcer which code is being read aloud. With no ring configured
-//! nothing is wrapped.
+//! goes through: the Wi-Fi station says when it joins, and the code announcer which code is being
+//! read aloud. The advertising controller says when the pond waits for setup. With no ring
+//! configured nothing is wrapped.
 
 use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
 use pond_adapters_light_ring::RingConfig;
-use pond_connect::ble::{Advertisement, BleError, BlePeripheral, PeripheralStatus};
-use pond_connect::setup_channel::SetupChannel;
+use pond_connect::advertising::SetupWatcher;
 use pond_core::network::domain::wifi::{
     CurrentNetwork, JoinedNetwork, NetworkStatus, WifiCapabilities, WifiForgetError, WifiJoinError,
     WifiNetwork, WifiPassphrase, WifiScanError,
@@ -50,46 +49,10 @@ pub fn from_env() -> Option<Arc<LightRingStatus>> {
     }
 }
 
-pub struct RingPeripheral {
-    inner: Arc<dyn BlePeripheral>,
-    ring: Arc<LightRingStatus>,
-}
-
-impl RingPeripheral {
-    pub fn wrap(
-        inner: Arc<dyn BlePeripheral>,
-        ring: Option<&Arc<LightRingStatus>>,
-    ) -> Arc<dyn BlePeripheral> {
-        match ring {
-            Some(ring) => Arc::new(Self {
-                inner,
-                ring: ring.clone(),
-            }),
-            None => inner,
-        }
-    }
-}
-
-#[async_trait]
-impl BlePeripheral for RingPeripheral {
-    async fn start(&self, channel: Arc<SetupChannel>) -> Result<(), BleError> {
-        self.inner.start(channel).await
-    }
-
-    async fn advertise(&self, advertisement: Option<Advertisement>) -> Result<(), BleError> {
-        let open = advertisement.is_some();
-        self.inner.advertise(advertisement).await?;
-        self.ring.setup_open(open);
-        Ok(())
-    }
-
-    async fn shutdown(&self) {
-        self.inner.shutdown().await
-    }
-
-    fn status(&self) -> PeripheralStatus {
-        self.inner.status()
-    }
+/// What the advertising controller tells at each check: whether the pond waits for setup.
+pub fn setup_watcher(ring: Option<&Arc<LightRingStatus>>) -> Option<SetupWatcher> {
+    let ring = ring?.clone();
+    Some(Arc::new(move |waiting| ring.setup_open(waiting)))
 }
 
 pub struct RingWifiStation {
@@ -144,6 +107,10 @@ impl WifiStation for RingWifiStation {
 
     async fn forget(&self, ssid: &str) -> Result<(), WifiForgetError> {
         self.inner.forget(ssid).await
+    }
+
+    async fn forget_all(&self) -> Result<(), WifiForgetError> {
+        self.inner.forget_all().await
     }
 }
 

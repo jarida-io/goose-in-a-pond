@@ -221,24 +221,27 @@ impl SharedState {
         self.publish(&control);
     }
 
-    /// Puts a standing advertisement back on the air, unless a phone is using the channel.
+    /// Puts the wanted advertisement back on the air, unless a phone is using the channel: one that
+    /// has stood long enough to have stopped unseen, or one that BlueZ refused last time.
     async fn refresh(&self, control: &mut Control) {
         let session_open = control
             .channel
             .as_ref()
             .is_some_and(|channel| channel.is_session_open());
-        let Some(live) = &mut control.live else {
+        let Control { live, wanted, .. } = &mut *control;
+        let (Some(live), Some(wanted)) = (live.as_mut(), wanted.as_ref()) else {
             return;
         };
-        let Some(advertising) = &live.advertising else {
-            return;
-        };
-        if session_open || !refresh_due(advertising.since, Instant::now()) {
+        let since = live.advertising.as_ref().map(|on_air| on_air.since);
+        if session_open || !refresh_due(since, Instant::now()) {
             return;
         }
-        let advertisement = advertising.advertisement.clone();
-        live.advertising = None;
-        let result = put_on_air(live, &advertisement).await;
+        let result = if since.is_some() {
+            live.advertising = None;
+            put_on_air(live, wanted).await
+        } else {
+            sync_advertising(live, Some(wanted)).await
+        };
         match &result {
             Ok(()) => tracing::debug!(
                 kind = "ble_advertisement_refreshed",
@@ -508,8 +511,9 @@ async fn after_advertising(control: &mut Control, result: &Result<(), BleError>)
     }
 }
 
-fn refresh_due(since: Instant, now: Instant) -> bool {
-    now.duration_since(since) >= ADVERTISEMENT_REFRESH
+/// `since` is when it went on the air, `None` when it is not there.
+fn refresh_due(since: Option<Instant>, now: Instant) -> bool {
+    since.is_none_or(|since| now.duration_since(since) >= ADVERTISEMENT_REFRESH)
 }
 
 fn reset_due(refusals: u32, last_reset: Option<Instant>, now: Instant) -> bool {
@@ -761,8 +765,12 @@ mod tests {
     #[test]
     fn a_standing_advertisement_is_refreshed_once_a_minute() {
         let since = Instant::now();
-        assert!(!refresh_due(since, since + ADVERTISEMENT_REFRESH / 2));
-        assert!(refresh_due(since, since + ADVERTISEMENT_REFRESH));
+        assert!(!refresh_due(Some(since), since + ADVERTISEMENT_REFRESH / 2));
+        assert!(refresh_due(Some(since), since + ADVERTISEMENT_REFRESH));
+        assert!(
+            refresh_due(None, since),
+            "one BlueZ refused is tried again at the next check"
+        );
     }
 
     #[test]

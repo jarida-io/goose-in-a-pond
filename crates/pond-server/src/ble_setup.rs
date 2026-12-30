@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use pond_api::AppState;
-use pond_connect::advertising::AdvertisingController;
+use pond_connect::advertising::{AdvertisingController, SetupWatcher};
 use pond_connect::ble::BlePeripheral;
 use pond_connect::interfaces::HostNetwork;
 use pond_connect::setup_channel::{SetupChannel, SetupChannelConfig, SetupChannelContext};
@@ -23,6 +23,7 @@ pub fn start(
     claims: Arc<SetupClaimService>,
     peripheral: Arc<dyn BlePeripheral>,
     wifi: Arc<dyn WifiStation>,
+    setup_watcher: Option<SetupWatcher>,
 ) -> Arc<dyn SetupRadios> {
     let mut context = SetupChannelContext::new(
         config,
@@ -51,7 +52,8 @@ pub fn start(
         Arc::new(HostNetwork),
     )
     .with_pairing_lock(state.handshake.clone())
-    .with_shown_name(shown_name);
+    .with_shown_name(shown_name)
+    .with_setup_watcher(setup_watcher);
     tokio::spawn(controller.run());
     radios
 }
@@ -109,6 +111,7 @@ mod tests {
             claims,
             peripheral.clone(),
             Arc::new(MockWifiStation::new()),
+            None,
         );
         for _ in 0..50 {
             if peripheral.starts.load(Ordering::SeqCst) > 0 {

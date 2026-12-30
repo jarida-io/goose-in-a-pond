@@ -5275,11 +5275,9 @@ async fn run_server(
                 hostname: pairing_hostname.clone(),
             },
             setup_claims.clone(),
-            pond_server::light_ring::RingPeripheral::wrap(
-                pond_connect::ble::platform(),
-                light_ring.as_ref(),
-            ),
+            pond_connect::ble::platform(),
             wifi_station,
+            pond_server::light_ring::setup_watcher(light_ring.as_ref()),
         )),
         None => {
             tracing::warn!(

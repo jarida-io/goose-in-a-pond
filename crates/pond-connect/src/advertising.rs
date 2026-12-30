@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use pond_core::network::services::advertising::ADVERTISING_CHECK_INTERVAL;
+use pond_core::network::services::advertising::{should_advertise, ADVERTISING_CHECK_INTERVAL};
 use pond_core::network::services::setup_claim::SetupClaimService;
 use pond_core::security::ports::handshake::Handshake;
 use pond_core::user_data::ports::settings::SettingsRepository;
@@ -15,6 +15,9 @@ use pond_core::user_data::ports::settings::SettingsRepository;
 use crate::ble::{Advertisement, BlePeripheral, ShownName};
 use crate::interfaces::NetworkProbe;
 use crate::setup_channel::SetupChannel;
+
+/// Told at each check whether the pond waits for setup: a set-up pond advertises too.
+pub type SetupWatcher = Arc<dyn Fn(bool) + Send + Sync>;
 
 /// What one check saw and decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +47,7 @@ pub struct AdvertisingController {
     applied: Option<bool>,
     last_error: Option<String>,
     started: Option<Result<(), ()>>,
+    setup_watcher: Option<SetupWatcher>,
 }
 
 impl AdvertisingController {
@@ -69,7 +73,13 @@ impl AdvertisingController {
             applied: None,
             last_error: None,
             started: None,
+            setup_watcher: None,
         }
+    }
+
+    pub fn with_setup_watcher(mut self, watcher: Option<SetupWatcher>) -> Self {
+        self.setup_watcher = watcher;
+        self
     }
 
     /// Share the name it advertises under with whoever reports it (`SetupRadioStatus`).
@@ -136,6 +146,10 @@ impl AdvertisingController {
         }
         if self.started == Some(Ok(())) && self.applied != Some(advertise) {
             self.apply(decision).await;
+        }
+        // Not told while the peripheral refuses: that is neither waiting nor finished.
+        if let (Some(watcher), Some(on_air)) = (&self.setup_watcher, self.applied) {
+            watcher(on_air && should_advertise(claimed, has_usable_network));
         }
         decision
     }
@@ -343,6 +357,31 @@ mod tests {
                 },
             )
         }
+    }
+
+    #[tokio::test]
+    async fn the_watcher_hears_waiting_only_until_the_pond_is_set_up() {
+        let mut rig = rig();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let log = heard.clone();
+        rig.controller = rig
+            .controller
+            .with_setup_watcher(Some(Arc::new(move |waiting| {
+                log.lock().unwrap().push(waiting)
+            })));
+
+        rig.peripheral.failing.store(true, Ordering::SeqCst);
+        rig.controller.check().await;
+        assert!(heard.lock().unwrap().is_empty(), "not on the air yet");
+
+        rig.peripheral.failing.store(false, Ordering::SeqCst);
+        rig.controller.check().await;
+        rig.network.0.store(true, Ordering::SeqCst);
+        rig.store.set_claimed_at(Some(chrono::Utc::now()));
+        assert!(rig.controller.check().await.advertise);
+        rig.network.0.store(false, Ordering::SeqCst);
+        rig.controller.check().await;
+        assert_eq!(*heard.lock().unwrap(), [true, false, true]);
     }
 
     #[tokio::test]
