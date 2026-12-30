@@ -900,7 +900,11 @@ pub struct PresenceBoard {
 
 impl PresenceBoard {
     pub fn record(&mut self, presence: &ProfilePresence) {
-        let home = matches!(presence.transition, PresenceTransition::Arrived);
+        if presence.transition == PresenceTransition::Unknown {
+            self.latest.remove(&presence.profile_id);
+            return;
+        }
+        let home = presence.transition.is_home();
         let newer = self
             .latest
             .get(&presence.profile_id)

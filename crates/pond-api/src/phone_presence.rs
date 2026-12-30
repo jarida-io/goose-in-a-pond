@@ -6,7 +6,7 @@
 //! device its token was issued to, and the member is the one that device belongs to.
 //!
 //! [`spawn`] asks every linked phone for its name each minute (`hcitool name`, a remote name
-//! request: no connection, no audio taken) and publishes `BusEvent::Presence` on each edge, with
+//! request: no connection, no audio taken) and publishes `BusEvent::Presence` on each change, with
 //! `IdentificationSource::PairedDevice`, since the evidence is a device paired to that member.
 
 use std::sync::{Arc, LazyLock, Mutex};
@@ -20,10 +20,10 @@ use axum::{
 };
 use chrono::Utc;
 use pond_core::security::ports::policy::Principal;
-use pond_core::shared::domain::session_activity::ProfilePresence;
+use pond_core::shared::domain::session_activity::{PresenceTransition, ProfilePresence};
 use pond_core::shared::ports::event_bus::{BusEvent, EventBus};
 use pond_core::user_data::domain::phone_presence::{
-    match_bluetooth_name, PhoneLink, PresenceTracker, PROBE_EVERY_SECS,
+    match_bluetooth_name, NameMatch, PhoneLink, PresenceTracker, PROBE_EVERY_SECS,
 };
 use pond_core::user_data::domain::session::IdentificationSource;
 use pond_core::user_data::ports::device_attribution::DeviceAttribution;
@@ -167,10 +167,24 @@ pub async fn link_phone(
         bluetooth_name: body.device_name.trim().to_string(),
         linked_at: Utc::now(),
     };
-    if let Err(error) = links(&state.db.system).link(&link).await {
+    let store = links(&state.db.system);
+    match store.may_be_another_members(&link).await {
+        Ok(false) => {}
+        Ok(true) => {
+            tracing::warn!(
+                kind = "phone_presence_refused",
+                device_id,
+                address = %link.bluetooth_address,
+                "a phone asked to be linked to a Bluetooth device that may be another member's"
+            );
+            // Not a code of its own: it would tell the caller that the other member linked theirs.
+            return refuse(StatusCode::CONFLICT, NameMatch::Ambiguous.code());
+        }
+        Err(error) => return failed("may_be_another_members", error),
+    }
+    if let Err(error) = store.link(&link).await {
         return failed("link", error);
     }
-    tracker().forget(&device_id);
     tracing::info!(
         kind = "phone_presence_linked",
         device_id,
@@ -192,7 +206,6 @@ pub async fn unlink_phone(
     };
     match links(&state.db.system).unlink(&device_id).await {
         Ok(was_linked) => {
-            tracker().forget(&device_id);
             tracing::info!(
                 kind = "phone_presence_unlinked",
                 device_id,
@@ -222,6 +235,29 @@ async fn answers(address: &str) -> bool {
         }
         Err(_) => false,
     }
+}
+
+fn publish(
+    bus: &Arc<dyn EventBus>,
+    profile_id: &str,
+    device_id: &str,
+    transition: PresenceTransition,
+) {
+    tracing::info!(
+        kind = "phone_presence_edge",
+        profile_id,
+        device_id,
+        transition = transition.as_str(),
+        "what a member's phone says about where they are changed"
+    );
+    bus.publish(BusEvent::Presence(ProfilePresence {
+        profile_id: profile_id.to_string(),
+        transition,
+        source: IdentificationSource::PairedDevice,
+        confidence: None,
+        session_id: format!("phone:{device_id}"),
+        at: Utc::now(),
+    }));
 }
 
 /// Starts the probe loop. Stops, with a warning, where `hcitool` is missing.
@@ -256,28 +292,17 @@ pub fn spawn(pool: Pool<Sqlite>, bus: Arc<dyn EventBus>) {
                     continue;
                 }
             };
+            let dropped = tracker().keep_only(&linked);
+            for (device_id, profile_id) in dropped {
+                publish(&bus, &profile_id, &device_id, PresenceTransition::Unknown);
+            }
             for link in linked {
                 let answered = answers(&link.bluetooth_address).await;
-                let now = Utc::now();
-                let edge = tracker().observe(&link.device_id, answered, now);
+                let change = tracker().observe(&link, answered, Utc::now());
                 tracing::debug!(device_id = %link.device_id, answered, "asked a linked phone");
-                let Some(transition) = edge else { continue };
-                tracing::info!(
-                    kind = "phone_presence_edge",
-                    profile_id = %link.profile_id,
-                    device_id = %link.device_id,
-                    transition = transition.as_str(),
-                    "a member's phone says they {}",
-                    if answered { "came home" } else { "left" }
-                );
-                bus.publish(BusEvent::Presence(ProfilePresence {
-                    profile_id: link.profile_id.clone(),
-                    transition,
-                    source: IdentificationSource::PairedDevice,
-                    confidence: None,
-                    session_id: format!("phone:{}", link.device_id),
-                    at: now,
-                }));
+                if let Some(transition) = change {
+                    publish(&bus, &link.profile_id, &link.device_id, transition);
+                }
             }
         }
     });

@@ -4,7 +4,7 @@
 //! that phone to the paired Bluetooth device of the same name ([`match_bluetooth_name`]). From
 //! then on the pond asks that address for its name every so often: a remote name request, which
 //! a phone with Bluetooth on answers when it is in range, and which connects nothing.
-//! [`PresenceTracker`] turns the answers into edges: arrived on the first answer after an absence,
+//! [`PresenceTracker`] turns the answers into changes: arrived on the first answer after an absence,
 //! departed once the phone has not answered for [`DEPART_AFTER_MINUTES`]. Nothing leaves the pond.
 
 use std::collections::HashMap;
@@ -77,7 +77,7 @@ pub fn match_bluetooth_name(
 /// What the pond believes about one phone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Belief {
-    /// Not asked yet since the pond started: no edge is owed either way.
+    /// Not asked yet since the pond started.
     Unknown,
     Home {
         last_answer: DateTime<Utc>,
@@ -85,10 +85,18 @@ enum Belief {
     Away,
 }
 
-/// Turns each phone's answers into arrived and departed edges.
+/// One linked phone, and what the pond believes about it.
+#[derive(Debug)]
+struct Tracked {
+    profile_id: String,
+    bluetooth_address: String,
+    belief: Belief,
+}
+
+/// Turns each phone's answers into changes of presence.
 #[derive(Debug, Default)]
 pub struct PresenceTracker {
-    beliefs: HashMap<String, Belief>,
+    phones: HashMap<String, Tracked>,
 }
 
 impl PresenceTracker {
@@ -96,22 +104,29 @@ impl PresenceTracker {
         Self::default()
     }
 
-    /// One probe of `device_id`'s phone at `now`. `Some` only on an edge. A phone unanswered on
-    /// the pond's first look is taken as away without a departure: nobody was seen to leave.
+    /// One probe of `link`'s phone at `now`; `Some` only when something changed. The pond's first
+    /// look only learns where the phone is: nobody was seen to come or go.
     pub fn observe(
         &mut self,
-        device_id: &str,
+        link: &PhoneLink,
         answered: bool,
         now: DateTime<Utc>,
     ) -> Option<PresenceTransition> {
-        let belief = self
-            .beliefs
-            .get(device_id)
-            .copied()
-            .unwrap_or(Belief::Unknown);
-        let (next, edge) = match (belief, answered) {
+        let phone = self
+            .phones
+            .entry(link.device_id.clone())
+            .or_insert_with(|| Tracked {
+                profile_id: link.profile_id.clone(),
+                bluetooth_address: link.bluetooth_address.clone(),
+                belief: Belief::Unknown,
+            });
+        let (next, change) = match (phone.belief, answered) {
             (Belief::Home { .. }, true) => (Belief::Home { last_answer: now }, None),
-            (_, true) => (
+            (Belief::Unknown, true) => (
+                Belief::Home { last_answer: now },
+                Some(PresenceTransition::Home),
+            ),
+            (Belief::Away, true) => (
                 Belief::Home { last_answer: now },
                 Some(PresenceTransition::Arrived),
             ),
@@ -123,21 +138,39 @@ impl PresenceTracker {
             (home @ Belief::Home { .. }, false) => (home, None),
             (_, false) => (Belief::Away, None),
         };
-        self.beliefs.insert(device_id.to_string(), next);
-        edge
+        phone.belief = next;
+        change
     }
 
     /// Whether the phone counts as home now, and when it last answered.
     pub fn status(&self, device_id: &str) -> (bool, Option<DateTime<Utc>>) {
-        match self.beliefs.get(device_id) {
-            Some(Belief::Home { last_answer }) => (true, Some(*last_answer)),
+        match self.phones.get(device_id).map(|phone| phone.belief) {
+            Some(Belief::Home { last_answer }) => (true, Some(last_answer)),
             _ => (false, None),
         }
     }
 
-    /// Forget a phone that was unlinked, so linking it again starts fresh.
-    pub fn forget(&mut self, device_id: &str) {
-        self.beliefs.remove(device_id);
+    /// Forget every phone not linked as it was, whoever unlinked it. Returns `(device, member)` for
+    /// each that counted as home, unless another of the member's phones still does.
+    pub fn keep_only(&mut self, linked: &[PhoneLink]) -> Vec<(String, String)> {
+        let mut dropped = Vec::new();
+        self.phones.retain(|device_id, phone| {
+            let kept = linked.iter().any(|link| {
+                link.device_id == *device_id
+                    && link.profile_id == phone.profile_id
+                    && link.bluetooth_address == phone.bluetooth_address
+            });
+            if !kept && matches!(phone.belief, Belief::Home { .. }) {
+                dropped.push((device_id.clone(), phone.profile_id.clone()));
+            }
+            kept
+        });
+        dropped.retain(|(_, profile_id)| {
+            !self.phones.values().any(|phone| {
+                phone.profile_id == *profile_id && matches!(phone.belief, Belief::Home { .. })
+            })
+        });
+        dropped
     }
 }
 
@@ -185,62 +218,103 @@ mod tests {
         );
     }
 
+    fn phone(device_id: &str, profile_id: &str) -> PhoneLink {
+        PhoneLink {
+            device_id: device_id.into(),
+            profile_id: profile_id.into(),
+            bluetooth_address: "70:4E:E0:F4:2E:EC".into(),
+            bluetooth_name: "Emmanuel's A57".into(),
+            linked_at: at(0),
+        }
+    }
+
     #[test]
-    fn the_first_answer_is_an_arrival_and_later_answers_are_not() {
+    fn a_phone_home_when_the_pond_starts_is_not_an_arrival() {
         let mut t = PresenceTracker::new();
-        assert_eq!(
-            t.observe("p", true, at(0)),
-            Some(PresenceTransition::Arrived)
-        );
-        assert_eq!(t.observe("p", true, at(1)), None);
+        let p = phone("p", "emmanuel");
+        assert_eq!(t.observe(&p, true, at(0)), Some(PresenceTransition::Home));
+        assert_eq!(t.observe(&p, true, at(1)), None);
         assert_eq!(t.status("p"), (true, Some(at(1))));
     }
 
     #[test]
     fn a_missed_answer_or_two_is_not_a_departure() {
         let mut t = PresenceTracker::new();
-        t.observe("p", true, at(0));
-        assert_eq!(t.observe("p", false, at(3)), None);
-        assert_eq!(t.observe("p", false, at(9)), None);
+        let p = phone("p", "emmanuel");
+        t.observe(&p, true, at(0));
+        assert_eq!(t.observe(&p, false, at(3)), None);
+        assert_eq!(t.observe(&p, false, at(9)), None);
         assert_eq!(
-            t.observe("p", true, at(10)),
+            t.observe(&p, true, at(10)),
             None,
-            "back before the window, so no edge"
+            "back before the window, so no change"
         );
     }
 
     #[test]
     fn ten_silent_minutes_is_a_departure_and_the_next_answer_an_arrival() {
         let mut t = PresenceTracker::new();
-        t.observe("p", true, at(0));
+        let p = phone("p", "emmanuel");
+        t.observe(&p, true, at(0));
         assert_eq!(
-            t.observe("p", false, at(10)),
+            t.observe(&p, false, at(10)),
             Some(PresenceTransition::Departed)
         );
-        assert_eq!(t.observe("p", false, at(11)), None);
+        assert_eq!(t.observe(&p, false, at(11)), None);
         assert_eq!(t.status("p"), (false, None));
         assert_eq!(
-            t.observe("p", true, at(30)),
+            t.observe(&p, true, at(30)),
             Some(PresenceTransition::Arrived)
         );
     }
 
     #[test]
-    fn a_phone_silent_from_the_start_never_departs() {
+    fn a_phone_away_when_the_pond_starts_arrives_later_and_never_departs() {
         let mut t = PresenceTracker::new();
-        assert_eq!(t.observe("p", false, at(0)), None);
-        assert_eq!(t.observe("p", false, at(60)), None);
+        let p = phone("p", "emmanuel");
+        assert_eq!(t.observe(&p, false, at(0)), None);
+        assert_eq!(t.observe(&p, false, at(60)), None);
+        assert_eq!(
+            t.observe(&p, true, at(61)),
+            Some(PresenceTransition::Arrived)
+        );
     }
 
     #[test]
-    fn an_unlinked_phone_starts_fresh() {
+    fn a_phone_unlinked_at_home_leaves_its_member_unknown_once() {
         let mut t = PresenceTracker::new();
-        t.observe("p", true, at(0));
-        t.forget("p");
-        assert_eq!(t.status("p"), (false, None));
+        let p = phone("p", "emmanuel");
+        t.observe(&p, true, at(0));
+        assert_eq!(t.keep_only(std::slice::from_ref(&p)), []);
         assert_eq!(
-            t.observe("p", true, at(1)),
-            Some(PresenceTransition::Arrived)
+            t.keep_only(&[]),
+            [("p".to_string(), "emmanuel".to_string())]
         );
+        assert_eq!(t.keep_only(&[]), []);
+        assert_eq!(t.status("p"), (false, None));
+    }
+
+    #[test]
+    fn a_member_with_another_phone_at_home_stays_home() {
+        let mut t = PresenceTracker::new();
+        let (one, two) = (phone("one", "emmanuel"), phone("two", "emmanuel"));
+        t.observe(&one, true, at(0));
+        t.observe(&two, true, at(0));
+        assert_eq!(t.keep_only(std::slice::from_ref(&two)), []);
+        assert!(t.status("two").0);
+    }
+
+    #[test]
+    fn a_phone_linked_to_a_new_address_starts_fresh() {
+        let mut t = PresenceTracker::new();
+        let old = phone("p", "emmanuel");
+        t.observe(&old, true, at(0));
+        let new = PhoneLink {
+            bluetooth_address: "AA:BB:CC:DD:EE:FF".into(),
+            ..old
+        };
+        assert_eq!(t.keep_only(std::slice::from_ref(&new)).len(), 1);
+        assert_eq!(t.observe(&new, false, at(1)), None);
+        assert_eq!(t.status("p"), (false, None));
     }
 }

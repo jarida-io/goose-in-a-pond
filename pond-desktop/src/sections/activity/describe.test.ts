@@ -78,6 +78,7 @@ describe("describeEvent", () => {
       .toBe("Hall lamp changed its power");
     expect(title("presence.profile", { transition: "arrived", source: "phone" })).toBe("Someone arrived home");
     expect(title("presence.profile", { transition: "departed", source: "phone" })).toBe("Someone left home");
+    expect(title("presence.profile", { transition: "home", source: "phone" })).toBe("Someone is home");
     expect(title("time.tick")).toBe("The Pond's clock reached a new hour");
   });
 

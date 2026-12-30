@@ -34,6 +34,13 @@ impl PhoneLinks for MockPhoneLinks {
         Ok(links.iter().find(|l| l.device_id == device_id).cloned())
     }
 
+    async fn may_be_another_members(&self, link: &PhoneLink) -> Result<bool> {
+        let links = self.links.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(links.iter().any(|l| {
+            l.profile_id != link.profile_id && l.bluetooth_address == link.bluetooth_address
+        }))
+    }
+
     async fn links(&self) -> Result<Vec<PhoneLink>> {
         Ok(self.links.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }

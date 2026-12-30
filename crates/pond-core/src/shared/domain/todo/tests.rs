@@ -951,16 +951,20 @@ fn the_bus_raises_presence_cameras_devices_and_boolean_sensors() {
     let raised =
         |e: BusEvent| hook_event_from_bus(&e, now).map(|h| (h.profile_id.clone(), h.key()));
 
-    let presence = BusEvent::Presence(ProfilePresence {
-        profile_id: "jerry".into(),
-        transition: PresenceTransition::Arrived,
-        source: IdentificationSource::PairedDevice,
-        confidence: None,
-        session_id: "s".into(),
-        at: now,
-    });
+    let presence = |transition| {
+        BusEvent::Presence(ProfilePresence {
+            profile_id: "jerry".into(),
+            transition,
+            source: IdentificationSource::PairedDevice,
+            confidence: None,
+            session_id: "s".into(),
+            at: now,
+        })
+    };
+    assert_eq!(raised(presence(PresenceTransition::Home)), None);
+    assert_eq!(raised(presence(PresenceTransition::Unknown)), None);
     assert_eq!(
-        raised(presence),
+        raised(presence(PresenceTransition::Arrived)),
         Some((
             Some("jerry".into()),
             EventKey::new("presence", "home", "arrive")

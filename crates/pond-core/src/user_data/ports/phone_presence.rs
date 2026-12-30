@@ -18,6 +18,10 @@ pub trait PhoneLinks: Send + Sync {
     /// The device's link, if it has one.
     async fn link_for(&self, device_id: &str) -> Result<Option<PhoneLink>>;
 
+    /// Whether the phone `link` names may be another member's: they linked its address, or their
+    /// own paired device has its name.
+    async fn may_be_another_members(&self, link: &PhoneLink) -> Result<bool>;
+
     /// Every link, oldest first.
     async fn links(&self) -> Result<Vec<PhoneLink>>;
 }

@@ -72,6 +72,20 @@ impl PhoneLinks for SqlitePhoneLinks {
         .transpose()
     }
 
+    async fn may_be_another_members(&self, link: &PhoneLink) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM phone_presence_links \
+                            WHERE bluetooth_address = ?1 AND profile_id != ?2) \
+                 OR EXISTS (SELECT 1 FROM devices \
+                            WHERE profile_id != ?2 AND lower(trim(name)) = lower(trim(?3)))",
+        )
+        .bind(&link.bluetooth_address)
+        .bind(&link.profile_id)
+        .bind(&link.bluetooth_name)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     async fn links(&self) -> Result<Vec<PhoneLink>> {
         sqlx::query(&format!(
             "SELECT {COLUMNS} FROM phone_presence_links ORDER BY linked_at"
@@ -149,6 +163,45 @@ mod tests {
         );
         assert!(links.unlink("phone-1").await.unwrap());
         assert!(!links.unlink("phone-1").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_phone_that_may_be_another_members_is_noticed() {
+        let (links, member, pool, _tmp) = setup().await;
+        let mine = link(&member, "70:4E:E0:F4:2E:EC");
+        links.link(&mine).await.unwrap();
+        assert!(!links.may_be_another_members(&mine).await.unwrap());
+
+        let other = SqliteProfileRepository::new(pool.clone())
+            .create(CreateProfileRequest {
+                display_name: "Amina".to_string(),
+                avatar_emoji: "A".to_string(),
+            })
+            .await
+            .unwrap()
+            .id;
+        let by_address = PhoneLink {
+            bluetooth_name: "Pixel 8".into(),
+            ..link(&other, "70:4E:E0:F4:2E:EC")
+        };
+        assert!(links.may_be_another_members(&by_address).await.unwrap());
+
+        links.unlink("phone-1").await.unwrap();
+        assert!(!links.may_be_another_members(&by_address).await.unwrap());
+        let by_name = PhoneLink {
+            bluetooth_name: " emmanuel's a57 ".into(),
+            ..link(&other, "70:4E:E0:F4:2E:EC")
+        };
+        assert!(
+            !links.may_be_another_members(&by_name).await.unwrap(),
+            "a device nobody owns is nobody's"
+        );
+        sqlx::query("UPDATE devices SET profile_id = ? WHERE id = 'phone-1'")
+            .bind(&member)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(links.may_be_another_members(&by_name).await.unwrap());
     }
 
     #[tokio::test]

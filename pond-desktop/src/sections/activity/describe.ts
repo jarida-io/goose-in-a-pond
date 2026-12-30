@@ -262,8 +262,13 @@ function describeTitle(event: ActivityEvent): Omit<EventDescription, "technical"
     case "presence.profile": {
       const transition = text(a, "transition");
       const source = text(a, "source");
+      const titles: Record<string, string> = {
+        departed: "Someone left home",
+        home: "Someone is home",
+        unknown: "The Pond stopped watching whether someone is home",
+      };
       return {
-        title: transition === "departed" ? "Someone left home" : "Someone arrived home",
+        title: titles[transition ?? ""] ?? "Someone arrived home",
         detail: source ? `Noticed by ${words(source)}` : undefined,
       };
     }
