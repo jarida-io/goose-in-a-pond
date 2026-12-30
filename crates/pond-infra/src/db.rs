@@ -54,6 +54,8 @@ impl Database {
         "cards",
         "cart_items",
         "cart_prices",
+        "check_in_plans",
+        "check_ins",
         "connector_webhooks",
         "consolidation_runs",
         "context_items",

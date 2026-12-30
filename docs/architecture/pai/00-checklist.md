@@ -4405,3 +4405,17 @@ PAI milestone).**
 - **P-outbound stays regressed for everything else.** Sending, posting, publishing and deleting
   through a connector still have no propose-then-confirm gate; this restores only the door. Alarms
   have no control yet, so there is nothing to disarm.
+
+**2026-12-23 — health check-ins (issue #958; touches PAI-1 and PAI-2, not a PAI milestone).** Wire
+and decisions: [my-goose-hub.md, part 1c](../my-goose-hub.md).
+
+- **PAI-1.** Only a phone linked to a member is served, for that member. The other `/me` routes give
+  a phone linked to nobody the lists of a household's only member; these refuse it, since that phone
+  is usually a guest's. A dashboard is refused even when it is linked to a member.
+- **PAI-2.** Nothing leaves the pond, and no model reads the answers. The notice and its place in the
+  notice history do not say that it is about health, and the log says that a check-in was saved,
+  never what it said. Both tables go with the member and with a factory reset.
+- **PAI-3 is left out on purpose.** Answers are not memories, and there is no tool to ask about them.
+  A chat answer would reach memory extraction, the rolling summary, the search index, the session
+  title and the room's event stream. Each needs a way to leave a private exchange out first.
+- **Owed.** A run on the Orin with a linked phone.

@@ -1,6 +1,7 @@
 pub mod anchor;
 pub mod capture;
 pub mod card;
+pub mod check_in;
 pub mod config_change;
 pub mod daylight;
 pub mod device;

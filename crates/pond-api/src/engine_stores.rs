@@ -9,6 +9,7 @@ use pond_core::user_data::ports::anchors::AnchorRepository;
 use pond_core::user_data::ports::capture_pictures::CapturePictures;
 use pond_core::user_data::ports::captures::CaptureRepository;
 use pond_core::user_data::ports::cards::CardRepository;
+use pond_core::user_data::ports::check_ins::CheckInRepository;
 use pond_core::user_data::ports::dont_list::DontListRepository;
 use pond_core::user_data::ports::engine_jobs::EngineJobRepository;
 use pond_core::user_data::ports::fact_sheet::FactSheetRepository;
@@ -21,6 +22,7 @@ use pond_infra::disk_capture_pictures::DiskCapturePictures;
 use pond_infra::sqlite_anchors::SqliteAnchorRepository;
 use pond_infra::sqlite_captures::SqliteCaptureRepository;
 use pond_infra::sqlite_cards::SqliteCardRepository;
+use pond_infra::sqlite_check_ins::SqliteCheckInRepository;
 use pond_infra::sqlite_dont_list::SqliteDontListRepository;
 use pond_infra::sqlite_engine_jobs::SqliteEngineJobRepository;
 use pond_infra::sqlite_fact_sheet::SqliteFactSheetRepository;
@@ -46,6 +48,7 @@ pub struct EngineStores {
     pub intentions: Arc<dyn IntentionRepository>,
     pub jobs: Arc<dyn EngineJobRepository>,
     pub cards: Arc<dyn CardRepository>,
+    pub check_ins: Arc<dyn CheckInRepository>,
 }
 
 impl EngineStores {
@@ -65,6 +68,7 @@ impl EngineStores {
             ledger: Arc::new(SqliteLedgerRepository::new(system.clone())),
             intentions: Arc::new(SqliteIntentionRepository::new(system.clone())),
             cards: Arc::new(SqliteCardRepository::new(system.clone())),
+            check_ins: Arc::new(SqliteCheckInRepository::new(system.clone())),
             jobs: Arc::new(SqliteEngineJobRepository::new(system)),
         }
     }
