@@ -17,6 +17,7 @@ use pond_core::user_data::ports::profile::ProfileRepository;
 use pond_core::user_data::ports::settings::SettingsRepository;
 use pond_core::user_data::ports::vision::{ParcelJudge, VisionClassifier};
 use pond_core::user_data::services::face_recognition_slot::FaceRecognitionSlot;
+use tokio::sync::watch;
 
 use crate::annotate::KnownPerson;
 use crate::capture::{OpenFuture, OpenedSource};
@@ -357,6 +358,7 @@ impl VisionSupervisor {
     /// when its camera leaves the list or vision or consent goes off.
     async fn keep_extras_running(self: Arc<Self>) {
         let mut running: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
+        let mut changes = self.registry.settings_changes();
         loop {
             running.retain(|_, task| !task.is_finished());
             if let Ok(settings) = self.settings.get().await {
@@ -377,7 +379,7 @@ impl VisionSupervisor {
                     }
                 }
             }
-            self.wait_for_settings().await;
+            self.wait_for_settings(&mut changes).await;
         }
     }
 
@@ -396,10 +398,11 @@ impl VisionSupervisor {
         // A change can land as a retry wait ends, where nothing watches for it: the next pass
         // settles the capture it stopped.
         let mut open: Option<CaptureSpec> = None;
+        let mut changes = self.registry.settings_changes();
 
         loop {
             let Some(settings) = self.read_settings().await else {
-                self.wait_for_settings().await;
+                self.wait_for_settings(&mut changes).await;
                 continue;
             };
             let desired = self.desired_for(&settings, &slot);
@@ -418,7 +421,7 @@ impl VisionSupervisor {
                     }
                     self.mark_idle(&idle, &settings);
                     backoff = self.timing.backoff_min;
-                    self.wait_for_settings().await;
+                    self.wait_for_settings(&mut changes).await;
                     continue;
                 }
             };
@@ -429,7 +432,7 @@ impl VisionSupervisor {
             let shown = redact_source(&spec.source);
             let opened = tokio::select! {
                 opened = (self.open_source)(spec.capture_config()) => opened,
-                change = self.watch_for_change(&spec, &slot) => {
+                change = self.watch_for_change(&spec, &slot, &mut changes) => {
                     self.log_change(&spec, change);
                     backoff = self.timing.backoff_min;
                     continue;
@@ -446,7 +449,7 @@ impl VisionSupervisor {
                     if main {
                         self.mark_reconnecting(error);
                     }
-                    match self.wait_out(backoff, &spec, &slot).await {
+                    match self.wait_out(backoff, &spec, &slot, &mut changes).await {
                         Some(change) => self.log_change(&spec, change),
                         None => {
                             backoff = (backoff * 2).min(self.timing.backoff_max);
@@ -472,7 +475,7 @@ impl VisionSupervisor {
                     &self.registry,
                     spec.pipeline_config(self.snapshots.clone(), self.parcel_judge.clone()),
                 ) => RunOutcome::Ended(ended),
-                change = self.watch_for_change(&spec, &slot) => RunOutcome::Changed(change),
+                change = self.watch_for_change(&spec, &slot, &mut changes) => RunOutcome::Changed(change),
             };
             // The next open of the same camera would find it still held.
             source.close().await;
@@ -505,7 +508,7 @@ impl VisionSupervisor {
                         self.mark_reconnecting(error);
                         self.registry.update_status(|s| s.restarts += 1);
                     }
-                    match self.wait_out(backoff, &spec, &slot).await {
+                    match self.wait_out(backoff, &spec, &slot, &mut changes).await {
                         Some(change) => self.log_change(&spec, change),
                         None => {
                             if !produced {
@@ -558,17 +561,22 @@ impl VisionSupervisor {
         }
     }
 
-    async fn wait_for_settings(&self) {
+    async fn wait_for_settings(&self, changes: &mut watch::Receiver<u64>) {
         tokio::select! {
             _ = tokio::time::sleep(self.timing.poll) => {}
-            _ = self.registry.settings_changed() => {}
+            _ = changes.changed() => {}
         }
     }
 
     /// Returns the first settings change that affects `running`; never returns otherwise.
-    async fn watch_for_change(&self, running: &CaptureSpec, slot: &CameraSlot) -> CaptureChange {
+    async fn watch_for_change(
+        &self,
+        running: &CaptureSpec,
+        slot: &CameraSlot,
+        changes: &mut watch::Receiver<u64>,
+    ) -> CaptureChange {
         loop {
-            self.wait_for_settings().await;
+            self.wait_for_settings(changes).await;
             let Some(settings) = self.read_settings().await else {
                 continue;
             };
@@ -585,10 +593,11 @@ impl VisionSupervisor {
         backoff: Duration,
         spec: &CaptureSpec,
         slot: &CameraSlot,
+        changes: &mut watch::Receiver<u64>,
     ) -> Option<CaptureChange> {
         tokio::select! {
             _ = tokio::time::sleep(backoff) => None,
-            change = self.watch_for_change(spec, slot) => Some(change),
+            change = self.watch_for_change(spec, slot, changes) => Some(change),
         }
     }
 
@@ -1095,6 +1104,52 @@ mod tests {
         registry.notify_settings_changed();
         wait_until("stopped on notify", || {
             registry.status().state == VisionState::Off
+        })
+        .await;
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_reconnected_camera_still_stops_as_soon_as_consent_is_withdrawn() {
+        let settings = Arc::new(MockSettingsRepository::new());
+        settings.update(&enabled()).await.unwrap();
+        let registry = LiveCameraRegistry::new();
+        let opens = AtomicUsize::new(0);
+        let supervisor = VisionSupervisor::new(
+            settings.clone(),
+            Arc::new(MockCameraStorage::new()),
+            Arc::new(InProcessEventBus::new()),
+            registry.clone(),
+        )
+        .with_timing(SupervisorTiming {
+            poll: Duration::from_secs(3600),
+            ..fast()
+        })
+        .with_source_opener(Arc::new(move |_| {
+            // Reconnecting puts this camera's wait behind the extra cameras' own.
+            if opens.fetch_add(1, Ordering::SeqCst) == 0 {
+                open_as(OneFrameSource(false), CapturePath::Software)
+            } else {
+                open_as(EndlessSource, CapturePath::Software)
+            }
+        }));
+        let task = tokio::spawn(supervisor.run());
+        wait_until("running again", || {
+            let status = registry.status();
+            status.restarts == 1 && status.state == VisionState::Running
+        })
+        .await;
+
+        settings
+            .update(&Settings {
+                cameras_enabled: false,
+                ..enabled()
+            })
+            .await
+            .unwrap();
+        registry.notify_settings_changed();
+        wait_until("stopped on notify", || {
+            registry.status().state == VisionState::ConsentOff
         })
         .await;
         task.abort();

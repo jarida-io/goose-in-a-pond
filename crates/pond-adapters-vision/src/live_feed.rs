@@ -6,7 +6,7 @@ use pond_core::user_data::domain::vision::{self as policy, EventSignals};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
-use tokio::sync::{broadcast, watch, Notify};
+use tokio::sync::{broadcast, watch};
 
 const BROADCAST_CAPACITY: usize = 16;
 const EVENT_BROADCAST_CAPACITY: usize = 64;
@@ -186,7 +186,7 @@ pub struct LiveCameraRegistry {
     last_event_at: Arc<RwLock<Option<DateTime<Utc>>>>,
     status: Arc<RwLock<SupervisorStatus>>,
     cameras_allowed: Arc<watch::Sender<bool>>,
-    settings_changed: Arc<Notify>,
+    settings_changed: Arc<watch::Sender<u64>>,
     known_people: Arc<RwLock<Vec<KnownPerson>>>,
     /// When each camera's tracker last had a person in view: what the doorstep ear listens by.
     people_seen: Arc<RwLock<HashMap<String, Instant>>>,
@@ -237,7 +237,7 @@ impl LiveCameraRegistry {
             last_event_at: Arc::new(RwLock::new(None)),
             status: Arc::new(RwLock::new(SupervisorStatus::default())),
             cameras_allowed: Arc::new(cameras_allowed),
-            settings_changed: Arc::new(Notify::new()),
+            settings_changed: Arc::new(watch::Sender::new(0)),
             known_people: Arc::new(RwLock::new(Vec::new())),
             people_seen: Arc::new(RwLock::new(HashMap::new())),
         }
@@ -284,11 +284,12 @@ impl LiveCameraRegistry {
 
     /// Wake the supervisor now instead of at its next poll.
     pub fn notify_settings_changed(&self) {
-        self.settings_changed.notify_one();
+        self.settings_changed.send_modify(|saves| *saves += 1);
     }
 
-    pub async fn settings_changed(&self) {
-        self.settings_changed.notified().await;
+    /// Each loop that waits holds its own, so no camera's loop takes another's wake-up.
+    pub fn settings_changes(&self) -> watch::Receiver<u64> {
+        self.settings_changed.subscribe()
     }
 
     pub fn publish_event(&self, event: CameraEvent) {
