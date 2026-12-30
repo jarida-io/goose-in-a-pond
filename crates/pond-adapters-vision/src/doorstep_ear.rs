@@ -251,7 +251,7 @@ pub async fn hear(
         kind = "delivery_judged",
         camera = %camera_id,
         phrase,
-        verdict = ?verdict,
+        verdict = verdict.name(),
         "the chat model judged delivery words heard at the door"
     );
     let (confirmed, reason) = match verdict {

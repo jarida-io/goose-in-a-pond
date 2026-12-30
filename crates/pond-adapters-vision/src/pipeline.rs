@@ -3,7 +3,7 @@
 //! followed from frame to frame instead: one event per person, and their face matched until known.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -19,6 +19,8 @@ use pond_core::user_data::ports::camera_storage::CameraStorage;
 use pond_core::user_data::ports::face_recognition::FaceRecognition;
 use pond_core::user_data::ports::vision::{FrameSource, ParcelJudge, VisionClassifier};
 use pond_core::user_data::services::face_recognition_slot::FaceRecognitionSlot;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
 use crate::annotate::FrameAnnotation;
 use crate::jpeg_decode::{decode_rgb, LumaDecoder};
@@ -237,6 +239,8 @@ struct FaceTries {
     tries: u32,
     next_at: Instant,
     done: bool,
+    /// Their first event had a face too blurred to compare, so a stranger is still to be told.
+    unchecked: bool,
 }
 
 impl PeopleWatch {
@@ -325,8 +329,101 @@ struct FrameAt<'a> {
     classify_ms: u64,
 }
 
-/// Longest the picture model is waited for. The frame loop waits with it; a delivery is rare.
+/// Longest the picture model is waited for, for one candidate.
 const JUDGE_WAIT: Duration = Duration::from_secs(30);
+
+/// Longest an ended pipeline waits for its last parcels. A check still running then finishes on
+/// its own: the camera's reconnect must not wait for the picture model.
+const DESK_CLOSES_WITHIN: Duration = Duration::from_secs(1);
+
+/// What one frame showed of the parcels, kept for the desk.
+struct SightingBatch {
+    sightings: Vec<Sighting>,
+    jpeg: Option<Arc<Vec<u8>>>,
+    captured_at: DateTime<Utc>,
+    changed_fraction: Option<f64>,
+    classify_ms: u64,
+}
+
+/// Checks and announces parcels beside the frame loop, in the order they were seen: the picture
+/// model can take [`JUDGE_WAIT`] a candidate, and the camera must keep watching meanwhile.
+struct ParcelDesk {
+    batches: Option<mpsc::UnboundedSender<SightingBatch>>,
+    worker: Option<JoinHandle<()>>,
+    recorded_at: Arc<Mutex<Option<Instant>>>,
+}
+
+impl ParcelDesk {
+    fn open(
+        storage: Arc<dyn CameraStorage>,
+        bus: Arc<dyn EventBus>,
+        registry: LiveCameraRegistry,
+        cfg: VisionPipelineConfig,
+    ) -> Self {
+        let (batches, mut waiting) = mpsc::unbounded_channel::<SightingBatch>();
+        let recorded_at = Arc::new(Mutex::new(None));
+        let recorded = recorded_at.clone();
+        let worker = tokio::spawn(async move {
+            let mut announced: Vec<Announced> = Vec::new();
+            while let Some(batch) = waiting.recv().await {
+                let at = FrameAt {
+                    jpeg: batch.jpeg.as_deref().map(Vec::as_slice),
+                    captured_at: batch.captured_at,
+                    changed_fraction: batch.changed_fraction,
+                    classify_ms: batch.classify_ms,
+                };
+                if announce_sightings(
+                    batch.sightings,
+                    &mut announced,
+                    at,
+                    storage.as_ref(),
+                    bus.as_ref(),
+                    &registry,
+                    &cfg,
+                )
+                .await
+                {
+                    *recorded.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+                }
+            }
+        });
+        Self {
+            batches: Some(batches),
+            worker: Some(worker),
+            recorded_at,
+        }
+    }
+
+    fn take(&self, batch: SightingBatch) {
+        if batch.sightings.is_empty() {
+            return;
+        }
+        if let Some(batches) = &self.batches {
+            let _ = batches.send(batch);
+        }
+    }
+
+    /// When it last recorded an event, which holds back the loop's own as any event does.
+    fn recorded_at(&self) -> Option<Instant> {
+        *self.recorded_at.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    async fn close(mut self) {
+        self.batches = None;
+        if let Some(worker) = self.worker.take() {
+            let _ = tokio::time::timeout(DESK_CLOSES_WITHIN, worker).await;
+        }
+    }
+}
+
+impl Drop for ParcelDesk {
+    /// A pipeline stopped by a changed setting or withdrawn consent announces nothing more.
+    fn drop(&mut self) {
+        if let Some(worker) = &self.worker {
+            worker.abort();
+        }
+    }
+}
 
 /// Whether two boxes are one parcel seen twice: they overlap, or one holds the other's centre.
 fn same_place(a: &FractionBox, b: &FractionBox) -> bool {
@@ -642,7 +739,7 @@ pub async fn run_vision_pipeline(
     let locator = classifier.clone().filter(|c| c.locates());
     let mut people = PeopleWatch::default();
     let mut scene = SceneWatch::new(&cfg.camera_id);
-    let mut announced: Vec<Announced> = Vec::new();
+    let desk = ParcelDesk::open(storage.clone(), bus.clone(), registry.clone(), cfg.clone());
     tracing::info!(
         camera = %cfg.camera_id,
         follows_people = locator.is_some(),
@@ -681,6 +778,7 @@ pub async fn run_vision_pipeline(
         let min_interval = cfg
             .min_event_interval
             .unwrap_or(Duration::from_secs(bus_cfg.min_event_interval_secs));
+        last_event = last_event.max(desk.recorded_at());
         let in_cooldown = last_event.is_some_and(|at| at.elapsed() < min_interval);
 
         // During cooldown at high FPS, throttle CPU JPEG luma decoding to ~5 Hz.
@@ -744,27 +842,13 @@ pub async fn run_vision_pipeline(
                         },
                     })
                     .collect();
-                if !left_behind.is_empty() {
-                    let at = FrameAt {
-                        jpeg: jpeg_bytes,
-                        captured_at,
-                        changed_fraction: observed,
-                        classify_ms: 0,
-                    };
-                    if announce_sightings(
-                        left_behind,
-                        &mut announced,
-                        at,
-                        storage.as_ref(),
-                        bus.as_ref(),
-                        registry,
-                        &cfg,
-                    )
-                    .await
-                    {
-                        last_event = Some(Instant::now());
-                    }
-                }
+                desk.take(SightingBatch {
+                    sightings: left_behind,
+                    jpeg: jpeg.clone(),
+                    captured_at,
+                    changed_fraction: observed,
+                    classify_ms: 0,
+                });
                 if !people.due(now, analysis.is_some()) {
                     continue;
                 }
@@ -831,27 +915,13 @@ pub async fn run_vision_pipeline(
                             },
                         })
                         .collect();
-                    if !sightings.is_empty() {
-                        let at = FrameAt {
-                            jpeg: jpeg_bytes,
-                            captured_at,
-                            changed_fraction: observed,
-                            classify_ms: detect_ms,
-                        };
-                        if announce_sightings(
-                            sightings,
-                            &mut announced,
-                            at,
-                            storage.as_ref(),
-                            bus.as_ref(),
-                            registry,
-                            &cfg,
-                        )
-                        .await
-                        {
-                            last_event = Some(Instant::now());
-                        }
-                    }
+                    desk.take(SightingBatch {
+                        sightings,
+                        jpeg: jpeg.clone(),
+                        captured_at,
+                        changed_fraction: observed,
+                        classify_ms: detect_ms,
+                    });
                 }
 
                 // Each person: one event when they appear, another once their face is known.
@@ -899,11 +969,13 @@ pub async fn run_vision_pipeline(
                         tries: 0,
                         next_at: now,
                         done: false,
+                        unchecked: face.detected && !face.unknown && !known,
                     });
+                    let stranger = face.unknown && std::mem::take(&mut tries.unchecked);
                     tries.tries += 1;
                     tries.next_at = now + FACE_RETRY;
                     tries.done |= known || !bus_cfg.face_detection_enabled || jpeg_bytes.is_none();
-                    if !(first || known) {
+                    if !(first || known || stranger) {
                         continue;
                     }
                     let draft = Draft {
@@ -1021,6 +1093,7 @@ pub async fn run_vision_pipeline(
             last_event = Some(Instant::now());
         }
     };
+    desk.close().await;
     tracing::info!(camera = %cfg.camera_id, "vision pipeline stopped");
     ended
 }
@@ -2205,6 +2278,114 @@ mod tests {
         assert_eq!(face.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
+    /// Too blurred to compare at first, then sharp and nobody's.
+    struct BlurredThenSharp {
+        calls: std::sync::atomic::AtomicU32,
+        blurred: Diagnosed,
+        sharp: Diagnosed,
+    }
+
+    #[async_trait]
+    impl FaceRecognition for BlurredThenSharp {
+        async fn register_face(
+            &self,
+            profile_id: &str,
+            image_bytes: &[u8],
+            bbox: Option<BoundingBox>,
+        ) -> Result<pond_core::user_data::domain::face_recognition::FaceEmbedding> {
+            self.sharp
+                .register_face(profile_id, image_bytes, bbox)
+                .await
+        }
+
+        async fn identify_face(
+            &self,
+            image_bytes: &[u8],
+            bbox: Option<BoundingBox>,
+        ) -> Result<pond_core::user_data::domain::face_recognition::FaceIdentification> {
+            self.sharp.identify_face(image_bytes, bbox).await
+        }
+
+        async fn identify_with_diagnostics(
+            &self,
+            image_bytes: &[u8],
+            bbox: Option<BoundingBox>,
+        ) -> Result<pond_core::user_data::ports::face_recognition::FaceIdentificationDetails>
+        {
+            let look = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let face = if look == 0 {
+                &self.blurred
+            } else {
+                &self.sharp
+            };
+            face.identify_with_diagnostics(image_bytes, bbox).await
+        }
+
+        async fn list_embeddings(
+            &self,
+            profile_id: &str,
+        ) -> Result<Vec<pond_core::user_data::domain::face_recognition::FaceEmbedding>> {
+            self.sharp.list_embeddings(profile_id).await
+        }
+
+        async fn delete_embeddings(&self, profile_id: &str) -> Result<u64> {
+            self.sharp.delete_embeddings(profile_id).await
+        }
+
+        async fn pairwise_similarities(
+            &self,
+        ) -> Result<Vec<pond_core::user_data::ports::face_recognition::PairwiseSimilarity>>
+        {
+            self.sharp.pairwise_similarities().await
+        }
+
+        fn match_threshold(&self) -> f32 {
+            self.sharp.match_threshold()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stranger_first_seen_blurred_is_told_once_their_face_is_sharp() {
+        use pond_core::user_data::domain::face_recognition::FaceIdentification;
+        let face = Arc::new(BlurredThenSharp {
+            calls: Default::default(),
+            blurred: seen_face(None, FaceIdentification::no_face()),
+            sharp: seen_face(
+                Some(vec![0.1; 4]),
+                FaceIdentification {
+                    identified: false,
+                    profile_id: None,
+                    confidence: Some(0.2),
+                },
+            ),
+        });
+        let later = FACE_RETRY + Duration::from_millis(100);
+        let source = HardwareFrames::new(vec![
+            (flat(20), true, Duration::ZERO),
+            (with_square(20), true, Duration::ZERO),
+            (with_square(20), true, Duration::ZERO),
+            (with_square(20), true, Duration::ZERO),
+            (with_square(20), true, later),
+            (with_square(20), true, later),
+        ]);
+        let events = follow(
+            source,
+            Locator::seeing(&[("person", 0.1)]),
+            Some(face.clone()),
+        )
+        .await;
+
+        assert_eq!(face.calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(
+            events.len(),
+            2,
+            "one event a stranger, not a look: {events:?}"
+        );
+        assert_eq!(events[0].1["face_unknown"], false);
+        assert_eq!(events[1].1["face_unknown"], true);
+        assert_eq!(events[0].1["track_id"], events[1].1["track_id"]);
+    }
+
     /// Runs `seeing` over someone arriving and says when the registry last had a person in view.
     async fn person_seen_after(seeing: &[(&str, f32)]) -> Option<std::time::Instant> {
         let registry = LiveCameraRegistry::new();
@@ -2440,6 +2621,52 @@ mod tests {
             );
             let kinds: Vec<String> = stage.events().await.into_iter().map(|(k, _)| k).collect();
             assert_eq!(kinds, vec!["package"], "only the morning's arrival");
+        }
+
+        /// Answers only once it is let go.
+        struct HeldJudge(tokio::sync::Semaphore);
+
+        #[async_trait]
+        impl ParcelJudge for HeldJudge {
+            async fn judge(&self, _jpeg: &[u8], _region: FractionBox) -> ParcelVerdict {
+                self.0.acquire().await.unwrap().forget();
+                ParcelVerdict::Parcel("a box".into())
+            }
+        }
+
+        #[tokio::test]
+        async fn the_desk_takes_sightings_while_the_picture_model_is_still_looking() {
+            let judge = Arc::new(HeldJudge(tokio::sync::Semaphore::new(0)));
+            let stage = Stage::new(None);
+            let desk = ParcelDesk::open(
+                stage.storage.clone(),
+                Arc::new(InProcessEventBus::new()),
+                stage.registry.clone(),
+                VisionPipelineConfig {
+                    parcel_judge: Some(judge.clone()),
+                    ..stage.cfg.clone()
+                },
+            );
+            let batch = |sighting| SightingBatch {
+                sightings: vec![sighting],
+                jpeg: Some(Arc::new(b"jpeg".to_vec())),
+                captured_at: stage.at,
+                changed_fraction: None,
+                classify_ms: 0,
+            };
+            desk.take(batch(left(ParcelSource::Scene, 1, 0.5)));
+            desk.take(batch(Sighting::Removed {
+                source: ParcelSource::Scene,
+                id: 1,
+            }));
+            tokio::task::yield_now().await;
+            assert!(stage.events().await.is_empty());
+            assert!(desk.recorded_at().is_none());
+
+            judge.0.add_permits(1);
+            desk.close().await;
+            let kinds: Vec<String> = stage.events().await.into_iter().map(|(k, _)| k).collect();
+            assert_eq!(kinds, vec!["package", "package_removed"], "in order");
         }
 
         #[tokio::test]

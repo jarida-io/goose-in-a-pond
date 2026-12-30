@@ -188,6 +188,17 @@ pub enum DeliveryVerdict {
     Unchecked(String),
 }
 
+impl DeliveryVerdict {
+    /// The verdict without its reason, which can quote what was said and must stay out of the log.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Delivery(_) => "delivery",
+            Self::NotADelivery(_) => "not_a_delivery",
+            Self::Unchecked(_) => "unchecked",
+        }
+    }
+}
+
 /// One captured camera frame, packed RGB24 (`len == width * height * 3`).
 #[derive(Debug, Clone)]
 pub struct Frame {
