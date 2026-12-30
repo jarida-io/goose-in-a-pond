@@ -86,7 +86,7 @@ const WARM_RETRY_AFTER: Duration = Duration::from_secs(30);
 /// morning on the Jetson on 2026-12-16 (needs 610 MB, 400-570 free). Waits for a model that
 /// reads pictures, and gives up quietly after ten minutes without one.
 pub async fn warm_picture_model(model: Arc<dyn EngineModel>) {
-    let waited = std::time::Instant::now();
+    let waited = tokio::time::Instant::now();
     while !model.reads_pictures().await {
         if waited.elapsed() >= WARM_GIVE_UP_AFTER {
             tracing::info!(target: "giap::trace", kind = "picture_model_warmed", outcome = "no_picture_model", "no picture model to warm for parcel checks");
