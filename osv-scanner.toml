@@ -200,12 +200,12 @@ id = "RUSTSEC-2026-0582"
 ignoreUntil = 2027-01-31
 reason = "heapless: IndexMap::insert breaks an invariant on a full map of u16::MAX entries. Same copies, paths and blocker as RUSTSEC-2026-0574; in neither pond-server's default build nor anything GIAP enables."
 
-# ── A real vulnerability with no upstream fix ────────────────────────────────
+# ── Other advisories whose fix is a new major, or that have none ─────────────
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2023-0071"
 ignoreUntil = 2027-03-31
-reason = "rsa: Marvin Attack, key recovery through timing side channels (CVSS 5.9). No fixed version exists -- the fix requires a constant-time rewrite upstream. Reached transitively; GIAP does not perform RSA private-key operations on attacker-controlled timing paths. Named in security.yml's own comment. Re-check whether a fixed rsa release exists at the review date."
+reason = "rsa 0.9.10: Marvin Attack, key recovery through timing side channels (CVSS 5.9). Fixed only in 0.10.0, a new major. jsonwebtoken 10.4.0 and sqlx-mysql 0.8.6 require 0.9, here and in goose/Cargo.lock; pond-infra also uses it in one test, with a throwaway key. Not linked into pond-server: cargo tree -p pond-server -i rsa --edges normal is empty. Remove when GIAP and goose move to jsonwebtoken 12 and sqlx 0.9, which take rsa 0.10."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0387"

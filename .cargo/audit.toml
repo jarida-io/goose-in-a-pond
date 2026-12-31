@@ -8,10 +8,12 @@ ignore = [
     # (RUSTSEC-2026-0187 — lopdf stack overflow — was removed here after
     # bumping lopdf to 0.42 on the goose patch branch, jarida-io/Goose PR #4.)
 
-    # rsa: Marvin timing side-channel (5.9 medium). NO fixed release exists. Reaches us only
-    # transitively and as a pond-infra DEV-dependency (throwaway RSA key for the FCM relay test).
+    # rsa 0.9.10: Marvin timing side-channel (5.9 medium). Fixed only in 0.10.0, a new major, while
+    # jsonwebtoken 10 and sqlx-mysql 0.8.6 require 0.9. Reaches us only through those and as a
+    # pond-infra DEV-dependency (throwaway RSA key for the FCM relay test).
     # Not linked into pond-server (`cargo tree -p pond-server -i rsa --edges normal` is empty);
-    # GIAP crypto is HMAC-SHA256 and sha256 hashes. Remove when rsa ships a fixed version.
+    # GIAP crypto is HMAC-SHA256 and sha256 hashes. Remove when GIAP and goose move to
+    # jsonwebtoken 12 and sqlx 0.9. Review by 2027-03-31 (same date as osv-scanner.toml).
     "RUSTSEC-2023-0071",
 
     # curve25519-dalek 4.1.3: wrong scalar multiplication in the AVX-512 backend. Fixed only in
