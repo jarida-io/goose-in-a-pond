@@ -16,7 +16,7 @@ bip39 = { version = "2", features = ["rand"] }
 # pattern this workspace already uses for the goose submodule. `sqlite`:
 # file-based local wallet-state storage, native-only — matches GIAP's own
 # SQLite-everywhere convention, no default feature set pulls it in.
-breez-sdk-spark = { git = "https://github.com/breez/spark-sdk", tag = "0.19.4", features = [
+breez-sdk-spark = { git = "https://github.com/breez/spark-sdk", tag = "0.28.2", features = [
     "sqlite",
 ] }
 anyhow = { workspace = true }
