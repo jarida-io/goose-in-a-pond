@@ -199,6 +199,9 @@ async fn starting_a_sign_in_logs_neither_the_client_id_nor_the_state() {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
+    // With one subscriber alive, tracing asks only the calling thread's, so another test's thread
+    // can switch these log lines off for the whole process; a second one makes it ask them all.
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _default = tracing::subscriber::set_default(subscriber);
 
     let (status, body) = start(&p, Some("http://localhost:9080"), None).await;
