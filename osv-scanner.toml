@@ -22,6 +22,9 @@
 # are in both lockfiles now, so their entries went.
 # Re-reviewed 2026-11-08: x/crypto was moved to the commit that fixes GO-2026-5932 and
 # klauspost/compress to 1.20.3 (GO-2026-6865) rather than ignored; pin-utils was added.
+# Re-reviewed 2026-12-31: smartstring's advisory was withdrawn, and glob's and minimatch's now cover
+# only versions no lockfile here has, so their entries went. git2 (RUSTSEC-2026-0706) and derivative
+# left the graph with breez-sdk-spark 0.28.2, and ws was bumped rather than ignored.
 
 # ── Unmaintained-crate notices ───────────────────────────────────────────────
 #
@@ -41,11 +44,6 @@ ignoreUntil = 2027-03-31
 reason = "bincode 1.x is unmaintained. Transitive, no fixed version exists; bincode 2.x is a separate API, not an upgrade."
 
 [[IgnoredVulns]]
-id = "RUSTSEC-2024-0388"
-ignoreUntil = 2027-03-31
-reason = "derivative is unmaintained. Transitive, no fixed version exists."
-
-[[IgnoredVulns]]
 id = "RUSTSEC-2024-0436"
 ignoreUntil = 2027-03-31
 reason = "paste is unmaintained. Transitive, no fixed version exists."
@@ -59,11 +57,6 @@ reason = "proc-macro-error is unmaintained. Transitive, build-time only, no fixe
 id = "RUSTSEC-2025-0134"
 ignoreUntil = 2027-03-31
 reason = "rustls-pemfile is unmaintained. Transitive, no fixed version exists; its successor is rustls-pki-types."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0249"
-ignoreUntil = 2027-03-31
-reason = "smartstring is unmaintained. Transitive, no fixed version exists."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0192"
@@ -158,11 +151,6 @@ ignoreUntil = 2027-01-31
 reason = "zip 8.6.0 does not bound symlink targets during extraction, so a crafted archive can abort or exhaust memory. Patched only in zip 9.0.0; same blocker as RUSTSEC-2026-0367 (docx-rs 0.4.22 and umya-spreadsheet 3.1.1, their latest stable releases, require zip ^8.6.0). Not reachable: it is in extraction, and no code in the build calls extract() or creates symlinks from archive entries."
 
 [[IgnoredVulns]]
-id = "GHSA-g3hv-75wg-m249"
-ignoreUntil = 2027-01-31
-reason = "minimatch: a crafted pattern makes firstPhasePreProcess() (optimizationLevel >= 2) multiply its glob parts, which the second phase then compares pairwise. Fixed only in 11.0.1, a new major, with no fix on any earlier line. Every copy (3.1.5, 5.1.9, 9.0.9, 10.2.6) is in pond-desktop's dev tree under eslint and electron-builder; none ships in the app or the server. Their latest releases still require older majors: eslint 10.14.0 (^10.2.6), app-builder-lib 26.18.0 (^10.2.5), @typescript-eslint/typescript-estree 8.72.1 (^10.2.2), dir-compare 5.0.0 (^3.0.5). Not reachable: the patterns are the repo's own lint and packaging globs. npm audit rates it moderate, below that job's high gate. Remove when eslint and electron-builder take minimatch 11."
-
-[[IgnoredVulns]]
 id = "RUSTSEC-2026-0459"
 ignoreUntil = 2027-01-31
 reason = "libsqlite3-sys 0.30.1 bundles an SQLite that can return uninitialised page-cache memory when a database is opened beside a crafted -wal file whose page size differs. Fixed in 0.39.0 (SQLite 3.54.0). Not fixable from this lockfile: sqlx-sqlite, through sqlx 0.8.6 (GIAP and goose) and 0.9.0 (its latest release), requires libsqlite3-sys >=0.30.1, <0.38, and the crate's links = sqlite3 allows one copy in the graph. Not reachable: the attacker must write both files where the victim opens them. pond-infra (db.rs, sqlite_vector_index.rs) and goose's session_manager.rs open only databases the server creates in its own data directory, and nothing opens a user-supplied database; whoever can write there already holds the data. Remove when sqlx takes libsqlite3-sys 0.39."
@@ -222,7 +210,7 @@ reason = "rsa: Marvin Attack, key recovery through timing side channels (CVSS 5.
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0387"
 ignoreUntil = 2027-01-31
-reason = "crypto-bigint 0.5.5: some operations meant to be constant-time branch on secret data. Fixed only in 0.7.6, a new major. Reached only through pond-adapters-lightning (pond-server's optional `lightning` feature, off by default and absent from the shipped binary), via breez-sdk-spark's k256 and elliptic-curve 0.13; breez-sdk-spark 0.27.2, its latest release, still locks crypto-bigint 0.5.5. Also in goose/Cargo.lock through the same RustCrypto 0.13 stack. Remove when breez-sdk-spark moves to elliptic-curve 0.14."
+reason = "crypto-bigint 0.5.5: some operations meant to be constant-time branch on secret data. Fixed only in 0.7.6, a new major. Reached only through pond-adapters-lightning (pond-server's optional `lightning` feature, off by default and absent from the shipped binary), via breez-sdk-spark's k256 and elliptic-curve 0.13; breez-sdk-spark 0.32.0, its latest release, still locks crypto-bigint 0.5.5. Also in goose/Cargo.lock through the same RustCrypto 0.13 stack. Remove when breez-sdk-spark moves to elliptic-curve 0.14."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0441"
@@ -232,14 +220,4 @@ reason = "pin-utils 0.1.0 is unmaintained: its repository was archived on 2026-1
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0620"
 ignoreUntil = 2027-03-31
-reason = "curve25519-dalek 4.1.3 AVX-512 backend bug, fixed only in 5.1.0 (a new major) while ed25519-dalek 2, pond-infra and boltz-client stay on 4.x. On 4.1.3 that backend exists only in a nightly build on x86_64 with avx512ifma and avx512vl; the pond builds on stable for aarch64. The 5.x copy is at 5.1.0."
-
-[[IgnoredVulns]]
-id = "GHSA-c6wh-w8c3-cv3g"
-ignoreUntil = 2027-03-31
-reason = "glob 7.2.3, dev only: @electron/asar (electron-builder, pond-desktop's Mac packaging) uses glob 7's callback API, which glob 14 drops, and no 7.x fix exists. It globs the app's own files on a developer's machine, with no ignore patterns from outside."
-
-[[IgnoredVulns]]
-id = "GHSA-c859-jr93-m5j4"
-ignoreUntil = 2027-03-31
-reason = "minimatch 9.0.9 and 10.2.6, dev only: pulled by electron-builder's @electron/universal and glob 7 for pond-desktop's Mac packaging, and fixed only in 11.0.8. minimatch.escape() is never called on outside input there."
+reason = "curve25519-dalek 4.1.3 AVX-512 backend bug, fixed only in 5.1.0 (a new major) while ed25519-dalek 2 and pond-infra stay on 4.x. On 4.1.3 that backend exists only in a nightly build on x86_64 with avx512ifma and avx512vl; the pond builds on stable for aarch64. The 5.x copy is at 5.1.0."
