@@ -8,24 +8,26 @@ ignore = [
     # (RUSTSEC-2026-0187 — lopdf stack overflow — was removed here after
     # bumping lopdf to 0.42 on the goose patch branch, jarida-io/Goose PR #4.)
 
-    # rsa: Marvin timing side-channel (5.9 medium). NO fixed release exists. Reaches us only
-    # transitively and as a pond-infra DEV-dependency (throwaway RSA key for the FCM relay test).
+    # rsa 0.9.10: Marvin timing side-channel (5.9 medium). Fixed only in 0.10.0, a new major, while
+    # jsonwebtoken 10 and sqlx-mysql 0.8.6 require 0.9. Reaches us only through those and as a
+    # pond-infra DEV-dependency (throwaway RSA key for the FCM relay test).
     # Not linked into pond-server (`cargo tree -p pond-server -i rsa --edges normal` is empty);
-    # GIAP crypto is HMAC-SHA256 and sha256 hashes. Remove when rsa ships a fixed version.
+    # GIAP crypto is HMAC-SHA256 and sha256 hashes. Remove when GIAP and goose move to
+    # jsonwebtoken 12 and sqlx 0.9. Review by 2027-03-31 (same date as osv-scanner.toml).
     "RUSTSEC-2023-0071",
 
     # curve25519-dalek 4.1.3: wrong scalar multiplication in the AVX-512 backend. Fixed only in
     # 5.1.0, a new major, and the 4.x line it comes through (ed25519-dalek 2 for the mesh protocol,
-    # pond-infra's own pin, breez's boltz-client) has not moved. On 4.1.3 that backend exists only
-    # in a nightly build on an x86_64 CPU with avx512ifma and avx512vl; the pond builds on stable
-    # and runs on aarch64 (the Orin, Apple silicon). The 5.x copy is at 5.1.0, fixed.
+    # pond-infra's own pin) has not moved. On 4.1.3 that backend exists only in a nightly build on
+    # an x86_64 CPU with avx512ifma and avx512vl; the pond builds on stable and runs on aarch64
+    # (the Orin, Apple silicon). The 5.x copy is at 5.1.0, fixed.
     # Review by 2027-03-31 (same date as osv-scanner.toml).
     "RUSTSEC-2026-0620",
 
     # crypto-bigint 0.5.5: timing variability in operations meant to be constant-time. Fixed
     # only in 0.7.6, a new major. Reached only through pond-adapters-lightning (pond-server's
     # optional `lightning` feature, off by default) via breez-sdk-spark's k256/elliptic-curve
-    # 0.13; breez-sdk-spark 0.27.2, its latest release, still locks 0.5.5. Remove when it moves
+    # 0.13; breez-sdk-spark 0.32.0, its latest release, still locks 0.5.5. Remove when it moves
     # to elliptic-curve 0.14. Review by 2027-01-31 (same date as osv-scanner.toml).
     "RUSTSEC-2026-0387",
 

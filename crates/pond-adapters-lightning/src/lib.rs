@@ -93,6 +93,8 @@ impl PaymentRail for LightningPaymentRail {
                     amount_sats: Some(amount_sats),
                     expiry_secs: None,
                     payment_hash: None,
+                    preimage: None,
+                    receiver_identity_public_key: None,
                 },
             })
             .await

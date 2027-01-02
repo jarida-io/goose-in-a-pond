@@ -56,3 +56,12 @@ a43817eb504b4956487130d613451a08a6c23c8d:fixtures/personal-context/household.jso
 # never shown again. No real web search key exists anywhere in this repo.
 b0260aef5c1ed3a61710925cbec98118cdb8e2bb:pond-desktop/src/api/PondApiClient.test.ts:generic-api-key:1445
 0989195af73528e8689ac8bdd92f6b9c1ce6f29a:pond-desktop/src/connections/WebSearchPanel.test.tsx:generic-api-key:17
+
+# A made-up picture id in the news digest tests: "abcdef0123456789", sixteen hex digits
+# in a DigestPicture's `key` field, which names a stored picture. It opens nothing.
+66d12ebee80821e536d6548ce74a4591ea024fea:crates/pond-infra/src/sqlite_news_tests.rs:generic-api-key:316
+7e9e029029611910cebd71fe12eee2422f18e2e5:crates/pond-api/tests/news_routes.rs:generic-api-key:514
+
+# The example apns-key.json in the notifications guide: PEM armour around the words
+# "...the .p8 file's lines...", showing where the household's own Apple key goes.
+9afd873c2b12b7794383530f019c8922b96fba15:docs/architecture/notifications.md:private-key:197
